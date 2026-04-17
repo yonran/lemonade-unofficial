@@ -1,0 +1,225 @@
+"""CLI entry point — argparse subcommands: login, trips, cmt-trips, statements, account."""
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+
+def _default_output_dir() -> Path:
+    return Path.home() / "lemonade-data"
+
+
+# ---------------------------------------------------------------------------
+# login
+# ---------------------------------------------------------------------------
+
+def cmd_login(args: argparse.Namespace) -> int:
+    from lemonade.auth import (
+        load_creds,
+        save_creds,
+        lemonade_presign,
+        lemonade_sign_in_otp,
+        cmt_login_step1,
+        cmt_login_step2,
+    )
+
+    existing = load_creds() or {}
+
+    email = args.email or existing.get("lemonade_email") or input("Email: ").strip()
+    cmt_api_key = args.cmt_api_key or existing.get("cmt_api_key") or input("CMT API key: ").strip()
+    cmt_device_id = args.cmt_device_id or existing.get("cmt_device_id") or input("CMT device ID: ").strip()
+
+    # --- Lemonade OTP ---
+    print(f"Sending Lemonade OTP to {email}...")
+    session_id = lemonade_presign(email, channel=args.channel)
+    lemonade_otp = input("Lemonade OTP code: ").strip()
+    lemonade_token = lemonade_sign_in_otp(session_id, email, lemonade_otp)
+    print("Lemonade login OK.")
+
+    # --- CMT OTP ---
+    print("Sending CMT OTP...")
+    cmt_login_step1(email, cmt_api_key, cmt_device_id)
+    cmt_otp = input("CMT OTP code: ").strip()
+    cmt_result = cmt_login_step2(email, cmt_otp, cmt_api_key, cmt_device_id)
+    print("CMT login OK.")
+
+    # Merge into creds (preserve existing processing_sequence if present)
+    creds = {
+        **existing,
+        "lemonade_email": email,
+        "lemonade_access_token": lemonade_token,
+        "cmt_session_id": cmt_result["sessionId"],
+        "cmt_api_key": cmt_api_key,
+        "cmt_device_id": cmt_device_id,
+        "saved_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    if cmt_result.get("accountId"):
+        creds["cmt_account_id"] = cmt_result["accountId"]
+    if cmt_result.get("shortUserId") is not None:
+        creds["cmt_short_user_id"] = cmt_result["shortUserId"]
+    # Initialize processing_sequence cursor if not already set
+    creds.setdefault("cmt_processing_sequence", 0)
+
+    save_creds(creds)
+    print("Credentials saved to keychain.")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# trips
+# ---------------------------------------------------------------------------
+
+def cmd_trips(args: argparse.Namespace) -> int:
+    from lemonade.auth import require_creds
+    from lemonade.api import sync_trips
+
+    creds = require_creds()
+    output_dir = Path(args.output_dir)
+
+    if args.month:
+        try:
+            dt = datetime.strptime(args.month, "%Y-%m")
+        except ValueError:
+            print(f"Invalid --month format '{args.month}'; expected YYYY-MM", file=sys.stderr)
+            return 1
+        year, month = dt.year, dt.month
+    else:
+        now = datetime.now()
+        year, month = now.year, now.month
+
+    sync_trips(creds, output_dir, year, month)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# cmt-trips
+# ---------------------------------------------------------------------------
+
+def cmd_cmt_trips(args: argparse.Namespace) -> int:
+    from lemonade.auth import require_creds
+    from lemonade.cmt import sync_cmt_trips
+
+    creds = require_creds()
+    output_dir = Path(args.output_dir)
+    sync_cmt_trips(creds, output_dir)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# statements
+# ---------------------------------------------------------------------------
+
+def cmd_statements(args: argparse.Namespace) -> int:
+    from lemonade.auth import require_creds
+    from lemonade.api import sync_statements
+
+    creds = require_creds()
+    output_dir = Path(args.output_dir)
+    sync_statements(creds, output_dir)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# account
+# ---------------------------------------------------------------------------
+
+def cmd_account(args: argparse.Namespace) -> int:
+    from lemonade.auth import require_creds
+    from lemonade.api import sync_account
+
+    creds = require_creds()
+    output_dir = Path(args.output_dir)
+    sync_account(creds, output_dir)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Parser
+# ---------------------------------------------------------------------------
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="lemonade",
+        description="Unofficial Lemonade Insurance data export CLI.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # login
+    p_login = sub.add_parser("login", help="Authenticate and store credentials")
+    p_login.add_argument("--email", help="Lemonade account email")
+    p_login.add_argument(
+        "--channel",
+        choices=["email", "sms"],
+        default="email",
+        help="OTP delivery channel (default: email)",
+    )
+    p_login.add_argument("--cmt-api-key", dest="cmt_api_key", help="CMT API key")
+    p_login.add_argument("--cmt-device-id", dest="cmt_device_id", help="CMT device ID")
+    p_login.set_defaults(func=cmd_login)
+
+    # trips
+    p_trips = sub.add_parser(
+        "trips",
+        help="Download the Lemonade app Trips screen data (CarTripsDto)",
+    )
+    p_trips.add_argument(
+        "--output-dir",
+        default=str(_default_output_dir()),
+        help="Output directory (default: ~/lemonade-data)",
+    )
+    p_trips.add_argument(
+        "--month",
+        metavar="YYYY-MM",
+        help="Month to fetch (default: current month)",
+    )
+    p_trips.set_defaults(func=cmd_trips)
+
+    # cmt-trips
+    p_cmt = sub.add_parser(
+        "cmt-trips",
+        help="Incrementally sync low-level CMT drive list and S3 detail files",
+    )
+    p_cmt.add_argument(
+        "--output-dir",
+        default=str(_default_output_dir()),
+        help="Output directory (default: ~/lemonade-data)",
+    )
+    p_cmt.set_defaults(func=cmd_cmt_trips)
+
+    # statements
+    p_stmt = sub.add_parser("statements", help="Download billing details and payment history")
+    p_stmt.add_argument(
+        "--output-dir",
+        default=str(_default_output_dir()),
+        help="Output directory (default: ~/lemonade-data)",
+    )
+    p_stmt.set_defaults(func=cmd_statements)
+
+    # account
+    p_acct = sub.add_parser("account", help="Download all personal account data")
+    p_acct.add_argument(
+        "--output-dir",
+        default=str(_default_output_dir()),
+        help="Output directory (default: ~/lemonade-data)",
+    )
+    p_acct.set_defaults(func=cmd_account)
+
+    return parser
+
+
+def main() -> int:
+    parser = _build_parser()
+    args = parser.parse_args()
+    try:
+        return args.func(args)
+    except SystemExit as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nAborted.", file=sys.stderr)
+        return 130

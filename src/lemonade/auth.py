@@ -1,0 +1,194 @@
+"""Credential storage and OTP login flows for Lemonade and CMT."""
+from __future__ import annotations
+
+import json
+from typing import Optional
+
+import keyring
+
+from lemonade._http import session, check
+
+SERVICE = "lemonade-insurance-cli"
+ACCOUNT = "credentials"
+
+LEMONADE_BASE = "https://api.lemonade.com/api/v1"
+CMT_BASE = "https://lemonade-prod.cmtelematics.com"
+
+APP_VERSION = "9.7.0"
+SDK_VERSION = "cmt-sdk-v13.3.1-rc23926-6cc2d90"
+
+
+# ---------------------------------------------------------------------------
+# Keychain helpers
+# ---------------------------------------------------------------------------
+
+def load_creds() -> Optional[dict]:
+    """Return stored credentials dict, or None if not present."""
+    raw = keyring.get_password(SERVICE, ACCOUNT)
+    return json.loads(raw) if raw else None
+
+
+def save_creds(creds: dict) -> None:
+    keyring.set_password(SERVICE, ACCOUNT, json.dumps(creds))
+
+
+def require_creds() -> dict:
+    creds = load_creds()
+    if creds is None:
+        raise SystemExit("No credentials found. Run `lemonade login` first.")
+    return creds
+
+
+# ---------------------------------------------------------------------------
+# Lemonade OTP login
+# ---------------------------------------------------------------------------
+
+def _lemonade_post(path: str, body: dict, access_token: Optional[str] = None) -> dict:
+    """POST to the Lemonade monolith API and return parsed JSON."""
+    from lemonade.api import _lemonade_headers  # avoid circular import at module level
+    url = f"{LEMONADE_BASE}/{path}"
+    resp = session().post(url, json=body, headers=_lemonade_headers(access_token))
+    check(resp, f"Lemonade {path}")
+    return resp.json()
+
+
+def lemonade_presign(email: str, channel: str = "email") -> str:
+    """
+    POST /api/v1/users/presign — initiate Lemonade OTP.
+
+    Source: com.lemoandeinc.model.request.auth.PresignOtpRequest (classes6.jar).
+    Fields: email → "email", channel → "preferred_channel"
+    (OtpChannel enum: EMAIL→"email", SMS→"sms").
+
+    Returns the session_id from the response.
+    """
+    resp = _lemonade_post("users/presign", {"email": email, "preferred_channel": channel})
+    session_id = resp.get("session_id")
+    if not session_id:
+        raise SystemExit(f"Unexpected presign response: {resp}")
+    return session_id
+
+
+def lemonade_sign_in_otp(session_id: str, email: str, otp_code: str) -> str:
+    """
+    POST /api/v1/users/sign_in_otp — complete Lemonade OTP login.
+
+    Source: com.lemoandeinc.model.request.auth.SignInOtpRequest (classes6.jar).
+    Fields: sessionId→"session_id", email→"email", otpCode→"otp_code", params→"context".
+    Response model: com.lemoandeinc.model.user.UserModel; field access_token saved as
+    lemonade_access_token.
+
+    Returns access_token.
+    """
+    resp = _lemonade_post(
+        "users/sign_in_otp",
+        {
+            "session_id": session_id,
+            "email": email,
+            "otp_code": otp_code,
+            "context": {},
+        },
+    )
+    token = resp.get("access_token")
+    if not token:
+        raise SystemExit(f"Unexpected sign_in_otp response: {resp}")
+    return token
+
+
+# ---------------------------------------------------------------------------
+# CMT OTP login
+# ---------------------------------------------------------------------------
+
+def _cmt_headers_no_session(cmt_api_key: str, cmt_device_id: str) -> dict:
+    """CMT headers for pre-session requests (no X-Cmt-Session-id).
+
+    Source: com.cmtelematics.sdk.PassThruRequester$CmtRequestBuilder (classes5.jar).
+    """
+    return {
+        "X-Cmt-Api-Key": cmt_api_key,
+        "X-Cmt-Deviceid": cmt_device_id,
+        "X-Cmt-Version": f"{APP_VERSION}/android/{SDK_VERSION}",
+        "X-Cmt-Locale": "en_US",
+    }
+
+
+def _cmt_post_no_session(path: str, body: dict, cmt_api_key: str, cmt_device_id: str) -> dict:
+    url = f"{CMT_BASE}{path}"
+    headers = _cmt_headers_no_session(cmt_api_key, cmt_device_id)
+    resp = session().post(url, json=body, headers=headers)
+    check(resp, f"CMT {path}")
+    return resp.json()
+
+
+def cmt_login_step1(email: str, cmt_api_key: str, cmt_device_id: str) -> None:
+    """
+    POST /mobile/v3/login_step1 — initiate CMT OTP.
+
+    Source: com.cmtelematics.mobilesdk.core.internal.auth.service.model.LoginStep1Request
+    (classes5.jar). Fields: email?, accountId?, mobile? (all nullable).
+    Email alone is sufficient. No structured response data — just status.
+    """
+    _cmt_post_no_session(
+        "/mobile/v3/login_step1",
+        {"email": email},
+        cmt_api_key,
+        cmt_device_id,
+    )
+
+
+def cmt_login_step2(email: str, auth_code: str, cmt_api_key: str, cmt_device_id: str) -> dict:
+    """
+    POST /mobile/v3/login_step2 — complete CMT OTP login.
+
+    Source: com.cmtelematics.mobilesdk.core.internal.auth.service.model.LoginStep2Request
+    (classes5.jar). Fields: email?, accountId?, mobile?, shortUserId?, authCode.
+    Response: LoginStep2Response containing sessionId + UserProfile (accountId, shortUserId).
+
+    Returns dict with keys: sessionId, accountId, shortUserId.
+    """
+    resp = _cmt_post_no_session(
+        "/mobile/v3/login_step2",
+        {"email": email, "authCode": auth_code},
+        cmt_api_key,
+        cmt_device_id,
+    )
+    session_id = resp.get("sessionId")
+    if not session_id:
+        raise SystemExit(f"Unexpected login_step2 response: {resp}")
+    profile = resp.get("userProfile") or resp.get("UserProfile") or {}
+    return {
+        "sessionId": session_id,
+        "accountId": profile.get("accountId") or profile.get("account_id"),
+        "shortUserId": profile.get("shortUserId") or profile.get("short_user_id"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# CMT session refresh
+# ---------------------------------------------------------------------------
+
+def refresh_cmt_session(creds: dict) -> dict:
+    """
+    POST /mobile/v3/refresh_session — refresh a CMT session token in-place.
+
+    Source: com.cmtelematics.mobilesdk.core.internal.auth.service.model.SessionIdRefreshRequest
+    (classes5.jar). Single field: authCode (current sessionId).
+    Response field authCode = new sessionId.
+
+    Updates creds dict in-place, saves to keychain, and returns updated creds.
+    """
+    from lemonade.cmt import _cmt_headers  # avoid circular at module level
+    url = f"{CMT_BASE}/mobile/v3/refresh_session"
+    resp = session().post(
+        url,
+        json={"authCode": creds["cmt_session_id"]},
+        headers=_cmt_headers(creds),
+    )
+    check(resp, "CMT refresh_session")
+    result = resp.json()
+    new_session_id = result.get("authCode")
+    if not new_session_id:
+        raise SystemExit(f"Unexpected refresh_session response: {result}")
+    creds["cmt_session_id"] = new_session_id
+    save_creds(creds)
+    return creds
