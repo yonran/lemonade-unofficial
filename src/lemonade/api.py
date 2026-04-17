@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import json
+import calendar
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, Optional
 
 from lemonade._http import session, check
-from lemonade.auth import APP_VERSION, save_creds
+from lemonade.auth import APP_VERSION
 
 LEMONADE_MOBILE_BASE = "https://lime.lemonade.com/public/api/v1"
+LEMONADE_MONOLITH_BASE = "https://api.lemonade.com/api/v1"
 
 
 # ---------------------------------------------------------------------------
@@ -40,13 +42,38 @@ def _lemonade_headers(access_token: Optional[str] = None) -> dict:
     return headers
 
 
+def _compact_json(value: object) -> str:
+    try:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"))
+    except TypeError:
+        return repr(value)
+
+
+def _service_base_url(service_params: object = None) -> str:
+    """
+    Resolve Lemonade ApiServices.ServiceParamsDto to a production base URL.
+
+    Missing serviceParams defaults to mobile-api. Unknown non-empty values fail
+    closed so dynamic app requests do not silently hit the wrong host.
+    """
+    if service_params is None or service_params == "":
+        return LEMONADE_MOBILE_BASE
+
+    text = _compact_json(service_params).lower()
+    if "mobile-api" in text or "mobile_api" in text:
+        return LEMONADE_MOBILE_BASE
+    if "monolith" in text:
+        return LEMONADE_MONOLITH_BASE
+    raise SystemExit(f"Unknown Lemonade serviceParams: {_compact_json(service_params)[:240]}")
+
+
 def _mobile_request(
     method: str,
     path: str,
     params: Optional[dict],
     body: Optional[dict],
     creds: dict,
-    service_params: Optional[str] = None,
+    service_params: object = None,
 ) -> dict:
     """
     Execute a Lemonade mobile API request.
@@ -57,7 +84,8 @@ def _mobile_request(
     serviceParams defaults to "mobile-api" (hahaha.o84.b() / hahaha.k36.b()).
     Base URL for "mobile-api" serviceParams → lime.lemonade.com/public/api/v1.
     """
-    url = f"{LEMONADE_MOBILE_BASE}/{path.lstrip('/')}"
+    base_url = _service_base_url(service_params)
+    url = f"{base_url}/{path.lstrip('/')}"
     headers = _lemonade_headers(creds.get("lemonade_access_token"))
     if method == "GET":
         resp = session().get(url, params=params, headers=headers)
@@ -98,7 +126,11 @@ def fetch_page(page_route: str, creds: dict) -> dict:
 # TRIPS action discovery
 # ---------------------------------------------------------------------------
 
-def _scan_actions_for_trips(obj: object, depth: int = 0) -> Optional[dict]:
+def _scan_actions_for_trips(
+    obj: object,
+    depth: int = 0,
+    seen: Optional[set] = None,
+) -> Optional[dict]:
     """
     Recursively scan a JSON-decoded object for an Action with type == "TRIPS".
 
@@ -112,43 +144,39 @@ def _scan_actions_for_trips(obj: object, depth: int = 0) -> Optional[dict]:
       SHOW_DIALOG → metadata.dialog.actions[]
         (com.lemoandeinc.model.common.Metadata$Dialog)
     """
-    if depth > 20:
+    if depth > 40:
         return None
+    if seen is None:
+        seen = set()
+    if isinstance(obj, (dict, list)):
+        obj_id = id(obj)
+        if obj_id in seen:
+            return None
+        seen.add(obj_id)
     if isinstance(obj, dict):
         action_type = obj.get("type")
-        if action_type == "TRIPS":
-            return obj.get("metadata") or obj.get("data")
-        # Recurse into known action containers
-        for key in ("action", "metadata", "data", "dialog"):
-            result = _scan_actions_for_trips(obj.get(key), depth + 1)
+        if str(action_type).upper() == "TRIPS":
+            if "metadata" in obj:
+                return obj.get("metadata")
+            return obj.get("data")
+
+        # Favor known action-bearing values first, then fall back to every value.
+        priority_keys = ("action", "metadata", "data", "dialog", "actions", "items")
+        for key in priority_keys:
+            if key not in obj:
+                continue
+            result = _scan_actions_for_trips(obj[key], depth + 1, seen)
             if result is not None:
                 return result
-        # Bottom sheet items: metadata.items[].action
-        if action_type == "TITLE_ACTIONS_BOTTOM_SHEET":
-            items = (obj.get("metadata") or {}).get("items") or []
-            for item in items:
-                result = _scan_actions_for_trips(item.get("action"), depth + 1)
-                if result is not None:
-                    return result
-        # Dialog actions: metadata.dialog.actions[]
-        if action_type == "SHOW_DIALOG":
-            actions = ((obj.get("metadata") or {}).get("dialog") or {}).get("actions") or []
-            for act in actions:
-                result = _scan_actions_for_trips(act, depth + 1)
-                if result is not None:
-                    return result
-        # Scan all list values and key containers
-        for key in (
-            "actions", "items", "pages", "actionsData", "quickActionsData",
-            "policiesData", "promotionsData", "quotesData", "itemActions",
-            "pagesData", "data", "sections",
-        ):
-            result = _scan_actions_for_trips(obj.get(key), depth + 1)
+        for key, value in obj.items():
+            if key in priority_keys:
+                continue
+            result = _scan_actions_for_trips(value, depth + 1, seen)
             if result is not None:
                 return result
     elif isinstance(obj, list):
         for item in obj:
-            result = _scan_actions_for_trips(item, depth + 1)
+            result = _scan_actions_for_trips(item, depth + 1, seen)
             if result is not None:
                 return result
     return None
@@ -177,21 +205,37 @@ def discover_trips_request(creds: dict) -> Optional[dict]:
     if result is not None:
         return result
 
+    scanned_routes = []
+    failed_routes = []
+
     for page in pages:
         page_data = page.get("data")
+        page_route = page.get("pageRoute")
         if not page_data:
-            page_route = page.get("pageRoute")
             if page_route:
+                scanned_routes.append(page_route)
                 try:
                     page_obj = fetch_page(page_route, creds)
                     page_data = page_obj.get("data") or page_obj
-                except SystemExit:
+                except SystemExit as exc:
+                    failed_routes.append(f"{page_route}: {exc}")
                     continue
+        elif page_route:
+            scanned_routes.append(page_route)
         result = _scan_actions_for_trips(page_data)
         if result is not None:
             return result
 
-    return None
+    detail = ""
+    if scanned_routes:
+        detail += f" Scanned routes: {', '.join(scanned_routes)}."
+    if failed_routes:
+        detail += f" Failed routes: {'; '.join(failed_routes)}."
+    raise SystemExit(
+        "No TRIPS action found in dashboard/page responses. "
+        "The server may not expose the Trips feature for this session/state."
+        + detail
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -213,8 +257,6 @@ def fetch_trips_for_month(car_trips_metadata: dict, year: int, month: int, creds
       mergedParams["startDate"] = "YYYY-MM-DD"
       mergedParams["endDate"] = "YYYY-MM-DD"
     """
-    import calendar
-
     request_info = car_trips_metadata.get("requestInfo") or {}
     request = request_info.get("request") or {}
     initial_params = request_info.get("initialFilteringParams") or {}
@@ -234,6 +276,43 @@ def fetch_trips_for_month(car_trips_metadata: dict, year: int, month: int, creds
         return _mobile_request("GET", path, merged, None, creds, service_params)
     else:
         return _mobile_request(method, path, None, merged, creds, service_params)
+
+
+def _month_label(year: int, month: int) -> str:
+    return f"{year:04d}-{month:02d}"
+
+
+def _previous_month(year: int, month: int) -> tuple:
+    if month == 1:
+        return year - 1, 12
+    return year, month - 1
+
+
+def _next_month(year: int, month: int) -> tuple:
+    if month == 12:
+        return year + 1, 1
+    return year, month + 1
+
+
+def iter_month_range(start_year: int, start_month: int, end_year: int, end_month: int) -> Iterable[tuple]:
+    """Yield inclusive months in chronological order."""
+    year, month = start_year, start_month
+    while (year, month) <= (end_year, end_month):
+        yield year, month
+        year, month = _next_month(year, month)
+
+
+def count_trips(data: dict) -> int:
+    sections = data.get("sections") or []
+    return sum(len(s.get("trips") or []) for s in sections if isinstance(s, dict))
+
+
+def _write_trips_month(trips_dir: Path, year: int, month: int, data: dict) -> int:
+    out = trips_dir / f"{_month_label(year, month)}.json"
+    out.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+    trip_count = count_trips(data)
+    print(f"trips: wrote {out} ({trip_count} trips)")
+    return trip_count
 
 
 # ---------------------------------------------------------------------------
@@ -269,9 +348,14 @@ _ACCOUNT_ENDPOINTS: list = [
 # High-level sync
 # ---------------------------------------------------------------------------
 
-def sync_trips(creds: dict, output_dir: Path, year: int, month: int) -> None:
+def sync_trips(
+    creds: dict,
+    output_dir: Path,
+    months: Optional[Iterable[tuple]] = None,
+    stop_after_empty: Optional[int] = 12,
+) -> None:
     """
-    Download CarTripsDto for one month and write to <output_dir>/trips/<yyyy-mm>.json.
+    Download CarTripsDto month files to <output_dir>/trips/<yyyy-mm>.json.
 
     Overwrites on each run — the response is the current server view for the range.
 
@@ -282,18 +366,46 @@ def sync_trips(creds: dict, output_dir: Path, year: int, month: int) -> None:
     trips_dir.mkdir(parents=True, exist_ok=True)
 
     car_trips = discover_trips_request(creds)
-    if car_trips is None:
-        raise SystemExit(
-            "No TRIPS action found in dashboard/page responses. "
-            "The server may not expose the Trips feature for this session/state."
-        )
 
-    data = fetch_trips_for_month(car_trips, year, month, creds)
-    out = trips_dir / f"{year:04d}-{month:02d}.json"
-    out.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
-    sections = data.get("sections") or []
-    trip_count = sum(len(s.get("trips") or []) for s in sections)
-    print(f"trips: wrote {out} ({trip_count} trips)")
+    total_trips = 0
+    months_fetched = 0
+    non_empty_months = 0
+    consecutive_empty = 0
+    stop_reason = "completed range"
+
+    if months is None:
+        now = datetime.now()
+        year, month = now.year, now.month
+
+        def month_iter() -> Iterable[tuple]:
+            nonlocal year, month
+            while True:
+                yield year, month
+                year, month = _previous_month(year, month)
+
+        month_source = month_iter()
+    else:
+        month_source = months
+
+    for year, month in month_source:
+        data = fetch_trips_for_month(car_trips, year, month, creds)
+        trip_count = _write_trips_month(trips_dir, year, month, data)
+        months_fetched += 1
+        total_trips += trip_count
+        if trip_count:
+            non_empty_months += 1
+            consecutive_empty = 0
+        else:
+            consecutive_empty += 1
+            if stop_after_empty is not None and consecutive_empty >= stop_after_empty:
+                stop_reason = f"{stop_after_empty} consecutive empty months"
+                break
+
+    print(
+        "trips: summary — "
+        f"{months_fetched} months fetched, {non_empty_months} non-empty, "
+        f"{total_trips} trips, stop reason: {stop_reason}"
+    )
 
 
 def sync_statements(creds: dict, output_dir: Path) -> None:

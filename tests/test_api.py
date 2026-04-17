@@ -1,0 +1,108 @@
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from unittest import mock
+
+from lemonade import api
+
+
+class ApiTests(unittest.TestCase):
+    def test_service_base_url_resolves_known_services(self):
+        self.assertEqual(api._service_base_url(None), api.LEMONADE_MOBILE_BASE)
+        self.assertEqual(api._service_base_url({"name": "mobile-api"}), api.LEMONADE_MOBILE_BASE)
+        self.assertEqual(api._service_base_url({"name": "monolith"}), api.LEMONADE_MONOLITH_BASE)
+        with self.assertRaises(SystemExit):
+            api._service_base_url({"name": "unknown"})
+
+    def test_scan_actions_for_trips_finds_arbitrary_nested_metadata(self):
+        payload = {
+            "someFutureContainer": {
+                "items": [
+                    {"type": "noop"},
+                    {"type": "trips", "metadata": {"requestInfo": {"request": {"path": "x"}}}},
+                ]
+            }
+        }
+        self.assertEqual(
+            api._scan_actions_for_trips(payload),
+            {"requestInfo": {"request": {"path": "x"}}},
+        )
+
+    def test_scan_actions_for_trips_finds_dialog_data(self):
+        payload = {
+            "type": "SHOW_DIALOG",
+            "metadata": {
+                "dialog": {
+                    "actions": [
+                        {"type": "TRIPS", "data": {"requestInfo": {"request": {"path": "y"}}}}
+                    ]
+                }
+            },
+        }
+        self.assertEqual(
+            api._scan_actions_for_trips(payload),
+            {"requestInfo": {"request": {"path": "y"}}},
+        )
+
+    def test_iter_month_range_is_chronological_and_inclusive(self):
+        self.assertEqual(
+            list(api.iter_month_range(2025, 11, 2026, 2)),
+            [(2025, 11), (2025, 12), (2026, 1), (2026, 2)],
+        )
+
+    def test_sync_trips_all_stops_after_empty_months(self):
+        class FakeDateTime:
+            @classmethod
+            def now(cls):
+                return cls()
+
+            year = 2026
+            month = 4
+
+        fetched = []
+
+        def fake_fetch(_metadata, year, month, _creds):
+            fetched.append((year, month))
+            trips = [{}] if (year, month) == (2026, 3) else []
+            return {"sections": [{"trips": trips}]}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(api, "datetime", FakeDateTime), \
+                 mock.patch.object(api, "discover_trips_request", return_value={}), \
+                 mock.patch.object(api, "fetch_trips_for_month", side_effect=fake_fetch), \
+                 redirect_stdout(StringIO()):
+                api.sync_trips({}, Path(tmp), stop_after_empty=2)
+
+            self.assertEqual(fetched, [(2026, 4), (2026, 3), (2026, 2), (2026, 1)])
+            self.assertTrue((Path(tmp) / "trips" / "2026-04.json").exists())
+            self.assertEqual(
+                json.loads((Path(tmp) / "trips" / "2026-03.json").read_text()),
+                {"sections": [{"trips": [{}]}]},
+            )
+
+    def test_sync_trips_bounded_months_do_not_empty_stop(self):
+        fetched = []
+
+        def fake_fetch(_metadata, year, month, _creds):
+            fetched.append((year, month))
+            return {"sections": []}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(api, "discover_trips_request", return_value={}), \
+                 mock.patch.object(api, "fetch_trips_for_month", side_effect=fake_fetch), \
+                 redirect_stdout(StringIO()):
+                api.sync_trips(
+                    {},
+                    Path(tmp),
+                    months=list(api.iter_month_range(2026, 1, 2026, 3)),
+                    stop_after_empty=None,
+                )
+
+        self.assertEqual(fetched, [(2026, 1), (2026, 2), (2026, 3)])
+
+
+if __name__ == "__main__":
+    unittest.main()

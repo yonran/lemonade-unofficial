@@ -2,12 +2,9 @@
 from __future__ import annotations
 
 import argparse
-import getpass
-import json
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 
 def _default_output_dir() -> Path:
@@ -76,23 +73,42 @@ def cmd_login(args: argparse.Namespace) -> int:
 
 def cmd_trips(args: argparse.Namespace) -> int:
     from lemonade.auth import require_creds
-    from lemonade.api import sync_trips
+    from lemonade.api import iter_month_range, sync_trips
 
     creds = require_creds()
     output_dir = Path(args.output_dir)
 
     if args.month:
+        if args.from_month or args.to_month:
+            print("--month cannot be combined with --from/--to", file=sys.stderr)
+            return 1
         try:
             dt = datetime.strptime(args.month, "%Y-%m")
         except ValueError:
             print(f"Invalid --month format '{args.month}'; expected YYYY-MM", file=sys.stderr)
             return 1
-        year, month = dt.year, dt.month
+        months = [(dt.year, dt.month)]
+        stop_after_empty = None
+    elif args.from_month or args.to_month:
+        if not (args.from_month and args.to_month):
+            print("--from and --to must be provided together", file=sys.stderr)
+            return 1
+        try:
+            start = datetime.strptime(args.from_month, "%Y-%m")
+            end = datetime.strptime(args.to_month, "%Y-%m")
+        except ValueError:
+            print("Invalid month format; expected YYYY-MM", file=sys.stderr)
+            return 1
+        if (start.year, start.month) > (end.year, end.month):
+            print("--from must be earlier than or equal to --to", file=sys.stderr)
+            return 1
+        months = list(iter_month_range(start.year, start.month, end.year, end.month))
+        stop_after_empty = None
     else:
-        now = datetime.now()
-        year, month = now.year, now.month
+        months = None
+        stop_after_empty = 12
 
-    sync_trips(creds, output_dir, year, month)
+    sync_trips(creds, output_dir, months=months, stop_after_empty=stop_after_empty)
     return 0
 
 
@@ -166,6 +182,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_trips = sub.add_parser(
         "trips",
         help="Download the Lemonade app Trips screen data (CarTripsDto)",
+        description=(
+            "Download Trips data. By default, scans backward from the current "
+            "month until 12 consecutive empty months are returned."
+        ),
     )
     p_trips.add_argument(
         "--output-dir",
@@ -175,7 +195,19 @@ def _build_parser() -> argparse.ArgumentParser:
     p_trips.add_argument(
         "--month",
         metavar="YYYY-MM",
-        help="Month to fetch (default: current month)",
+        help="Fetch one month only",
+    )
+    p_trips.add_argument(
+        "--from",
+        dest="from_month",
+        metavar="YYYY-MM",
+        help="First month for a bounded export; requires --to",
+    )
+    p_trips.add_argument(
+        "--to",
+        dest="to_month",
+        metavar="YYYY-MM",
+        help="Last month for a bounded export; requires --from",
     )
     p_trips.set_defaults(func=cmd_trips)
 

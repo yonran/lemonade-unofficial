@@ -170,7 +170,7 @@ _S3_REGION = "us-east-1"
 _S3_HOST = f"{_S3_BUCKET}.s3.amazonaws.com"
 
 
-def _s3_list_prefix(cmt_user_id: str, aws: dict) -> list:
+def _s3_list_prefix(prefix: str, aws: dict) -> list:
     """
     List S3 keys under the user's CMT prefix.
 
@@ -181,7 +181,7 @@ def _s3_list_prefix(cmt_user_id: str, aws: dict) -> list:
     Returns list of key strings from the listing. May be empty if CMT has not
     made objects accessible for this account.
     """
-    prefix = f"{cmt_user_id}/"
+    prefix = prefix.rstrip("/") + "/"
     # Percent-encode the prefix for the query string
     encoded_prefix = prefix.replace("/", "%2F")
     query = f"list-type=2&prefix={encoded_prefix}"
@@ -210,9 +210,10 @@ def _percent_encode(s: str) -> str:
 
 def download_drive_detail(
     drive_id: str,
-    cmt_user_id: str,
+    prefix: str,
     aws: dict,
     dest: Path,
+    listed_keys: Optional[set] = None,
 ) -> bool:
     """
     Download <cmt_user_id>/<drive_id>.gz from S3 if the key appears in the listing.
@@ -222,9 +223,11 @@ def download_drive_detail(
     """
     if dest.exists():
         return False
-    listed = _s3_list_prefix(cmt_user_id, aws)
-    target_key = f"{cmt_user_id}/{drive_id}.gz"
-    if target_key not in listed:
+    prefix = prefix.rstrip("/") + "/"
+    if listed_keys is None:
+        listed_keys = set(_s3_list_prefix(prefix, aws))
+    target_key = f"{prefix}{drive_id}.gz"
+    if target_key not in listed_keys:
         return False
     encoded_key = _percent_encode(target_key)
     path = f"/{encoded_key}"
@@ -239,6 +242,59 @@ def download_drive_detail(
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(resp.content)
     return True
+
+
+def _cmt_s3_prefix_candidates(creds: dict) -> list:
+    candidates = []
+    for key in ("cmt_user_secret", "cmt_short_user_id", "cmt_account_id"):
+        value = creds.get(key)
+        if value is None or value == "":
+            continue
+        prefix = str(value).rstrip("/") + "/"
+        if prefix not in candidates:
+            candidates.append(prefix)
+    return candidates
+
+
+def _local_drive_ids(trips_dir: Path) -> list:
+    drive_ids = []
+    for path in sorted(trips_dir.glob("*.json")):
+        try:
+            drive = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        drive_id = drive.get("drive_id") or path.stem
+        if drive_id and drive_id not in drive_ids:
+            drive_ids.append(drive_id)
+    return drive_ids
+
+
+def _download_available_s3_details(creds: dict, trips_dir: Path) -> int:
+    prefixes = _cmt_s3_prefix_candidates(creds)
+    drive_ids = _local_drive_ids(trips_dir)
+    if not prefixes or not drive_ids:
+        return 0
+
+    try:
+        aws = get_aws_tokens(creds)
+    except SystemExit:
+        return 0
+    if not aws.get("access_key"):
+        return 0
+
+    downloaded = 0
+    for prefix in prefixes:
+        listed = set(_s3_list_prefix(prefix, aws))
+        if not listed:
+            continue
+        for drive_id in drive_ids:
+            gz_path = trips_dir / f"{drive_id}.gz"
+            try:
+                if download_drive_detail(drive_id, prefix, aws, gz_path, listed):
+                    downloaded += 1
+            except Exception:
+                pass  # S3 detail objects are best-effort and may disappear/deny.
+    return downloaded
 
 
 # ---------------------------------------------------------------------------
@@ -271,9 +327,6 @@ def sync_cmt_trips(creds: dict, output_dir: Path) -> None:
     drives = result.get("drives", [])
     new_seq = result.get("processing_sequence", processing_sequence)
 
-    aws: Optional[dict] = None
-    cmt_user_id = creds.get("cmt_account_id")
-
     wrote = skipped = updated = 0
     for drive in drives:
         drive_id = drive.get("drive_id") or str(drive.get("id"))
@@ -290,19 +343,7 @@ def sync_cmt_trips(creds: dict, output_dir: Path) -> None:
 
         json_path.write_text(json.dumps(drive, indent=2, sort_keys=True) + "\n")
 
-        # Attempt S3 download if we have a valid user prefix
-        if cmt_user_id:
-            if aws is None:
-                try:
-                    aws = get_aws_tokens(creds)
-                except SystemExit:
-                    aws = {}  # disable further S3 attempts
-            if aws.get("access_key"):
-                gz_path = trips_dir / f"{drive_id}.gz"
-                try:
-                    download_drive_detail(drive_id, cmt_user_id, aws, gz_path)
-                except Exception:
-                    pass  # S3 may not be accessible; non-fatal
+    downloaded = _download_available_s3_details(creds, trips_dir)
 
     # Advance the cursor only when the server returned a new sequence
     if new_seq and new_seq != processing_sequence:
@@ -311,5 +352,6 @@ def sync_cmt_trips(creds: dict, output_dir: Path) -> None:
 
     print(
         f"cmt-trips: {len(drives)} drives fetched — "
-        f"{wrote} new, {updated} updated, {skipped} skipped"
+        f"{wrote} new, {updated} updated, {skipped} skipped, "
+        f"{downloaded} details downloaded"
     )
