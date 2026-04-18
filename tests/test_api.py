@@ -17,6 +17,15 @@ class ApiTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             api._service_base_url({"name": "unknown"})
 
+    def test_lemonade_headers_use_android_version_code(self):
+        with mock.patch.dict(api.os.environ, {"TZ": "America/Los_Angeles"}, clear=False):
+            headers = api._lemonade_headers("tok")
+        self.assertEqual(headers["platform"], "android")
+        self.assertEqual(headers["client-version"], "90070000")
+        self.assertEqual(headers["timezone"], "America/Los_Angeles")
+        self.assertEqual(headers["Authentication"], "tok")
+        self.assertEqual(headers["Authorization"], "Bearer tok")
+
     def test_scan_actions_for_trips_finds_arbitrary_nested_metadata(self):
         payload = {
             "someFutureContainer": {

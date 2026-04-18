@@ -43,12 +43,38 @@ def _cmt_get(path: str, params: Optional[dict], creds: dict) -> dict:
 # Drive list
 # ---------------------------------------------------------------------------
 
+def get_profile(creds: dict) -> dict:
+    """
+    GET /mobile/v3/get_profile
+
+    Source: com.cmtelematics.sdk.internal.profile.ProfileManagerImpl.getProfile(...)
+    calls PassThruRequester.get("/mobile/v3/get_profile", ...). The same endpoint
+    was observed in app_react_okhttp_cache after opening the Android Trips screen.
+    """
+    return _cmt_get("/mobile/v3/get_profile", None, creds)
+
+
+def get_user_summary(creds: dict) -> dict:
+    """
+    GET /mobile/v3/get_user_summary
+
+    Source: com.cmtelematics.sdk.TripManager.onTripsChanged(...) calls
+    PassThruRequester.get(context).get("/mobile/v3/get_user_summary", ...).
+    The same endpoint was observed in app_react_okhttp_cache after opening the
+    Android Trips screen.
+    """
+    return _cmt_get("/mobile/v3/get_user_summary", None, creds)
+
+
 def get_drive_list(creds: dict, processing_sequence: int = 0) -> dict:
     """
     GET /mobile/v3/get_drive_list?processing_sequence=N
 
-    Returns drives processed after Unix timestamp N.
-    Confirmed working from _work/lemonade/fetch_cmt_drive_list.py:65 and live response.
+    Returns drives processed after sequence N. Source:
+    com.cmtelematics.sdk.FetchNewResultsWorker$GetDriveListTask.getPath() returns
+    this path, and its constructor adds the processing_sequence parameter from
+    AppServerUtil.getSequenceNumber("com.cmtelematics.drivewell.DRIVE_LIST_SEQUENCE").
+    The same endpoint was observed in app_okhttp_cache after opening Trips.
 
     Drive entry fields (from cmt_drive_list_0.json):
       drive_id         UUID string — app-assigned; primary key
@@ -81,6 +107,10 @@ def get_aws_tokens(creds: dict) -> dict:
     AWS tokens are ephemeral — refreshed per-run, not stored in creds.
     """
     return _cmt_get("/mobile/v3/get_aws_tokens", None, creds)
+
+
+def _write_json(path: Path, data: dict) -> None:
+    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
 
 
 # ---------------------------------------------------------------------------
@@ -307,7 +337,13 @@ def _download_available_s3_details(creds: dict, trips_dir: Path) -> int:
 
 def sync_cmt_trips(creds: dict, output_dir: Path) -> None:
     """
-    Incrementally sync CMT drive list entries and any available S3 detail objects.
+    Fetch the CMT endpoints used by the Android app and incrementally sync
+    drive list entries plus any available S3 detail objects.
+
+    Raw CMT endpoint outputs:
+      cmt/profile.json       → /mobile/v3/get_profile
+      cmt/user_summary.json  → /mobile/v3/get_user_summary
+      cmt/drive_list.json    → /mobile/v3/get_drive_list?processing_sequence=N
 
     Drive update logic:
       <drive_id>.json  doesn't exist           → Write
@@ -316,7 +352,9 @@ def sync_cmt_trips(creds: dict, output_dir: Path) -> None:
       <drive_id>.gz    listed in S3 & missing  → Fetch and write
       <drive_id>.gz    exists                  → Skip (immutable once uploaded)
     """
+    cmt_dir = output_dir / "cmt"
     trips_dir = output_dir / "trips"
+    cmt_dir.mkdir(parents=True, exist_ok=True)
     trips_dir.mkdir(parents=True, exist_ok=True)
 
     # Try session refresh first (best-effort)
@@ -325,8 +363,24 @@ def sync_cmt_trips(creds: dict, output_dir: Path) -> None:
     except SystemExit:
         pass  # Continue with current session if refresh fails
 
+    profile = get_profile(creds)
+    user_summary = get_user_summary(creds)
     processing_sequence = creds.get("cmt_processing_sequence", 0)
     result = get_drive_list(creds, processing_sequence)
+
+    _write_json(cmt_dir / "profile.json", profile)
+    _write_json(cmt_dir / "user_summary.json", user_summary)
+    _write_json(cmt_dir / "drive_list.json", result)
+
+    creds_changed = False
+    profile_short_user_id = profile.get("short_user_id") or profile.get("shortUserId")
+    if profile_short_user_id is not None and creds.get("cmt_short_user_id") != profile_short_user_id:
+        creds["cmt_short_user_id"] = profile_short_user_id
+        creds_changed = True
+    profile_account_id = profile.get("account_id") or profile.get("accountId")
+    if profile_account_id is not None and creds.get("cmt_account_id") != profile_account_id:
+        creds["cmt_account_id"] = profile_account_id
+        creds_changed = True
 
     drives = result.get("drives", [])
     new_seq = result.get("processing_sequence", processing_sequence)
@@ -345,13 +399,15 @@ def sync_cmt_trips(creds: dict, output_dir: Path) -> None:
         else:
             wrote += 1
 
-        json_path.write_text(json.dumps(drive, indent=2, sort_keys=True) + "\n")
+        _write_json(json_path, drive)
 
     downloaded = _download_available_s3_details(creds, trips_dir)
 
     # Advance the cursor only when the server returned a new sequence
     if new_seq and new_seq != processing_sequence:
         creds["cmt_processing_sequence"] = new_seq
+        save_creds(creds)
+    elif creds_changed:
         save_creds(creds)
 
     print(

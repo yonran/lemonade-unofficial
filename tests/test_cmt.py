@@ -61,6 +61,8 @@ class CmtTests(unittest.TestCase):
             trips_dir.mkdir()
             (trips_dir / "old-drive.json").write_text(json.dumps({"drive_id": "old-drive"}))
             with mock.patch.object(cmt, "refresh_cmt_session", side_effect=SystemExit("nope")), \
+                 mock.patch.object(cmt, "get_profile", return_value={"short_user_id": 123}), \
+                 mock.patch.object(cmt, "get_user_summary", return_value={"total_trips": 1}), \
                  mock.patch.object(cmt, "get_drive_list", return_value={"processing_sequence": 10, "drives": []}), \
                  mock.patch.object(cmt, "save_creds"), \
                  mock.patch.object(cmt, "_download_available_s3_details", side_effect=fake_download_details), \
@@ -68,6 +70,45 @@ class CmtTests(unittest.TestCase):
                 cmt.sync_cmt_trips({"cmt_processing_sequence": 0}, Path(tmp))
 
         self.assertEqual(calls, [["old-drive.json"]])
+
+    def test_sync_writes_raw_cmt_endpoint_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(cmt, "refresh_cmt_session", side_effect=SystemExit("nope")), \
+                 mock.patch.object(cmt, "get_profile", return_value={"short_user_id": 123}), \
+                 mock.patch.object(cmt, "get_user_summary", return_value={"total_trips": 2}), \
+                 mock.patch.object(
+                     cmt,
+                     "get_drive_list",
+                     return_value={
+                         "processing_sequence": 10,
+                         "drives": [{"drive_id": "drive-a", "hide": False}],
+                     },
+                 ), \
+                 mock.patch.object(cmt, "save_creds"), \
+                 mock.patch.object(cmt, "_download_available_s3_details", return_value=0), \
+                 redirect_stdout(StringIO()):
+                cmt.sync_cmt_trips({"cmt_processing_sequence": 0}, Path(tmp))
+
+            root = Path(tmp)
+            self.assertEqual(
+                json.loads((root / "cmt" / "profile.json").read_text()),
+                {"short_user_id": 123},
+            )
+            self.assertEqual(
+                json.loads((root / "cmt" / "user_summary.json").read_text()),
+                {"total_trips": 2},
+            )
+            self.assertEqual(
+                json.loads((root / "cmt" / "drive_list.json").read_text()),
+                {
+                    "processing_sequence": 10,
+                    "drives": [{"drive_id": "drive-a", "hide": False}],
+                },
+            )
+            self.assertEqual(
+                json.loads((root / "trips" / "drive-a.json").read_text()),
+                {"drive_id": "drive-a", "hide": False},
+            )
 
 
 if __name__ == "__main__":

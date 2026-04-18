@@ -6,6 +6,7 @@ from typing import cast
 from unittest import mock
 
 from lemonade import _http, cli
+from lemonade import auth
 from tls_client.response import Response
 
 
@@ -61,6 +62,28 @@ class CliHttpTests(unittest.TestCase):
         self.assertEqual(saved[0]["lemonade_email"], "u@example.com")
         self.assertIn("cmt_device_id", saved[0])
         self.assertNotIn("cmt_session_id", saved[0])
+
+    def test_cmt_trips_reports_missing_cmt_session(self):
+        parser = cli._build_parser()
+        args = parser.parse_args(["cmt-trips", "--output-dir", "/tmp/out"])
+        with mock.patch("lemonade.auth.require_creds", return_value={"cmt_device_id": "dev"}):
+            with self.assertRaises(SystemExit) as ctx:
+                cli.cmd_cmt_trips(args)
+        self.assertIn("Missing CMT credentials: cmt_session_id", str(ctx.exception))
+
+    def test_save_creds_preserves_unspecified_secret_keys(self):
+        saved = []
+        with mock.patch("lemonade.auth.load_config", return_value={"lemonade_email": "u@example.com"}), \
+             mock.patch("lemonade.auth.save_config", side_effect=saved.append), \
+             mock.patch("keyring.get_password", return_value='{"lemonade_access_token": "tok"}'), \
+             mock.patch("keyring.set_password") as set_password:
+            auth.save_creds({"cmt_session_id": "cmt", "cmt_processing_sequence": 1})
+
+        self.assertEqual(saved[0]["lemonade_email"], "u@example.com")
+        self.assertEqual(saved[0]["cmt_processing_sequence"], 1)
+        stored = set_password.call_args.args[2]
+        self.assertIn('"lemonade_access_token": "tok"', stored)
+        self.assertIn('"cmt_session_id": "cmt"', stored)
 
 
 if __name__ == "__main__":

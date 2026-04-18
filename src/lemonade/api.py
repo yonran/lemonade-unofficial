@@ -3,15 +3,27 @@ from __future__ import annotations
 
 import json
 import calendar
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Optional
 
 from lemonade._http import session, check
-from lemonade.auth import APP_VERSION
+from lemonade.auth import APP_VERSION_CODE
 
 LEMONADE_MOBILE_BASE = "https://lime.lemonade.com/public/api/v1"
 LEMONADE_MONOLITH_BASE = "https://api.lemonade.com/api/v1"
+
+
+def _local_timezone_name() -> str:
+    """
+    Best-effort mirror of Android TimeZone.getDefault().getID().
+
+    Python's stdlib does not expose the local IANA zone consistently on every
+    platform. Honor TZ when present; otherwise use the timezone observed on the
+    test phone/workstation for this account.
+    """
+    return os.environ.get("TZ") or "America/Los_Angeles"
 
 
 # ---------------------------------------------------------------------------
@@ -26,12 +38,15 @@ def _lemonade_headers(access_token: Optional[str] = None) -> dict:
     NetworkClient.j(boolean) builds the default header map;
     NetworkClient.i() adds auth headers;
     NetworkClient$buildRequest$3 applies them to the Ktor request builder.
+    NetworkModule.e(userAgent) sets client-version from Android versionCode
+    (`pf1.a(context)`) and timezone from TimeZone.getDefault().getID().
     """
-    ts = datetime.now().astimezone().isoformat(timespec="seconds")
+    local_now = datetime.now().astimezone()
+    ts = local_now.isoformat(timespec="seconds")
     headers: dict = {
         "platform": "android",
-        "client-version": APP_VERSION,
-        "timezone": "America/New_York",
+        "client-version": APP_VERSION_CODE,
+        "timezone": _local_timezone_name(),
         "timestamp": ts,
         "Accept-Language": "en",
         "Content-Type": "application/json",

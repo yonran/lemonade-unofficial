@@ -135,6 +135,13 @@ def cmd_cmt_trips(args: argparse.Namespace) -> int:
     from lemonade.cmt import sync_cmt_trips
 
     creds = require_creds()
+    missing = [key for key in ("cmt_device_id", "cmt_session_id") if not creds.get(key)]
+    if missing:
+        raise SystemExit(
+            "Missing CMT credentials: "
+            + ", ".join(missing)
+            + ". Run `lemonade login` or seed credentials from an Android app data pull."
+        )
     output_dir = Path(args.output_dir)
     sync_cmt_trips(creds, output_dir)
     return 0
@@ -231,7 +238,7 @@ def _build_parser() -> argparse.ArgumentParser:
     # cmt-trips
     p_cmt = sub.add_parser(
         "cmt-trips",
-        help="Incrementally sync low-level CMT drive list and S3 detail files",
+        help="Fetch CMT profile, summary, drive list, and listed S3 detail files",
     )
     p_cmt.add_argument(
         "--output-dir",
@@ -272,3 +279,7 @@ def main() -> int:
     except KeyboardInterrupt:
         print("\nAborted.", file=sys.stderr)
         return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

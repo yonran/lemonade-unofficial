@@ -28,6 +28,7 @@ LEMONADE_BASE = "https://api.lemonade.com/api/v1"
 CMT_BASE = "https://lemonade-prod.cmtelematics.com"
 
 APP_VERSION = "9.7.0"
+APP_VERSION_CODE = "90070000"
 SDK_VERSION = "cmt-sdk-v13.3.1-rc23926-6cc2d90"
 
 # Static CMT API key embedded in the Lemonade APK at build time.
@@ -76,11 +77,25 @@ def load_creds() -> Optional[dict]:
 
 
 def save_creds(creds: dict) -> None:
-    """Split creds: non-secrets → config file, secrets → keychain."""
-    save_config({k: v for k, v in creds.items() if k not in _SECRET_KEYS})
+    """Split creds: non-secrets → config file, secrets → keychain.
+
+    Merge with existing values so callers that update only CMT state do not
+    drop the Lemonade access token, and vice versa.
+    """
+    existing_config = load_config()
+    existing_raw = keyring.get_password(SERVICE, ACCOUNT)
+    existing_secrets = json.loads(existing_raw) if existing_raw else {}
+
+    save_config({
+        **existing_config,
+        **{k: v for k, v in creds.items() if k not in _SECRET_KEYS},
+    })
     keyring.set_password(
         SERVICE, ACCOUNT,
-        json.dumps({k: v for k, v in creds.items() if k in _SECRET_KEYS}),
+        json.dumps({
+            **existing_secrets,
+            **{k: v for k, v in creds.items() if k in _SECRET_KEYS},
+        }),
     )
 
 
