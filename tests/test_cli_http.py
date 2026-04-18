@@ -1,9 +1,12 @@
 import io
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
+from argparse import Namespace
+from typing import cast
 from unittest import mock
 
 from lemonade import _http, cli
+from tls_client.response import Response
 
 
 class CliHttpTests(unittest.TestCase):
@@ -34,13 +37,30 @@ class CliHttpTests(unittest.TestCase):
             )
 
         with self.assertRaises(SystemExit) as ctx:
-            _http.check(Resp(), "label")
+            _http.check(cast(Response, Resp()), "label")
         message = str(ctx.exception)
         self.assertIn("label error 401", message)
         self.assertIn("Bearer <redacted>", message)
         self.assertIn("<truncated>", message)
         self.assertNotIn("secret-token", message)
         self.assertNotIn("session-secret", message)
+
+    def test_login_saves_lemonade_creds_before_cmt_failure(self):
+        saved = []
+        args = Namespace(email="u@example.com", channel="email", cmt_device_id=None)
+        with mock.patch("lemonade.auth.load_creds", return_value={}), \
+             mock.patch("lemonade.auth.lemonade_presign", return_value="session"), \
+             mock.patch("lemonade.auth.lemonade_sign_in_otp", return_value="token"), \
+             mock.patch("lemonade.auth.cmt_login_step1", side_effect=SystemExit("cmt failed")), \
+             mock.patch("lemonade.auth.save_creds", side_effect=lambda creds: saved.append(dict(creds))), \
+             mock.patch("builtins.input", return_value="123456"), \
+             redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                cli.cmd_login(args)
+        self.assertEqual(saved[0]["lemonade_access_token"], "token")
+        self.assertEqual(saved[0]["lemonade_email"], "u@example.com")
+        self.assertIn("cmt_device_id", saved[0])
+        self.assertNotIn("cmt_session_id", saved[0])
 
 
 if __name__ == "__main__":

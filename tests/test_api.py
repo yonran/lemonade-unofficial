@@ -103,6 +103,13 @@ class ApiTests(unittest.TestCase):
 
         self.assertEqual(fetched, [(2026, 1), (2026, 2), (2026, 3)])
 
+    def test_fetch_trips_requires_request_info_path_before_http(self):
+        with mock.patch.object(api, "_mobile_request") as mobile_request:
+            with self.assertRaises(SystemExit) as ctx:
+                api.fetch_trips_for_month({"requestInfo": {"request": {}}}, 2026, 4, {})
+        self.assertIn("missing path", str(ctx.exception))
+        mobile_request.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

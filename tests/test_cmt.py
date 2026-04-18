@@ -42,6 +42,13 @@ class CmtTests(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertEqual(calls, [("drive-a", "123/", "drive-a.gz", ["123/drive-a.gz"])])
 
+    def test_local_drive_ids_ignores_visible_trip_month_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            trips_dir = Path(tmp)
+            (trips_dir / "2026-04.json").write_text(json.dumps({"sections": []}))
+            (trips_dir / "drive-a.json").write_text(json.dumps({"drive_id": "drive-a"}))
+            self.assertEqual(cmt._local_drive_ids(trips_dir), ["drive-a"])
+
     def test_sync_retries_s3_for_existing_drive_json_when_incremental_list_empty(self):
         calls = []
 

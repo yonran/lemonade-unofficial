@@ -265,7 +265,9 @@ def _local_drive_ids(trips_dir: Path) -> list:
             drive = json.loads(path.read_text())
         except (OSError, json.JSONDecodeError):
             continue
-        drive_id = drive.get("drive_id") or path.stem
+        if not isinstance(drive, dict):
+            continue
+        drive_id = drive.get("drive_id")
         if drive_id and drive_id not in drive_ids:
             drive_ids.append(drive_id)
     return drive_ids

@@ -53,6 +53,16 @@ def cmd_login(args: argparse.Namespace) -> int:
     lemonade_token = lemonade_sign_in_otp(session_id, email, lemonade_otp)
     print("Lemonade login OK.")
 
+    creds = {
+        **existing,
+        "lemonade_email": email,
+        "lemonade_access_token": lemonade_token,
+        "cmt_device_id": cmt_device_id,
+        "saved_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    creds.setdefault("cmt_processing_sequence", 0)
+    save_creds(creds)
+
     # --- CMT OTP ---
     print("Sending CMT OTP...")
     cmt_login_step1(email, cmt_device_id)
@@ -60,21 +70,11 @@ def cmd_login(args: argparse.Namespace) -> int:
     cmt_result = cmt_login_step2(email, cmt_otp, cmt_device_id)
     print("CMT login OK.")
 
-    # Merge into creds (preserve existing processing_sequence if present)
-    creds = {
-        **existing,
-        "lemonade_email": email,
-        "lemonade_access_token": lemonade_token,
-        "cmt_session_id": cmt_result["sessionId"],
-        "cmt_device_id": cmt_device_id,
-        "saved_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
+    creds["cmt_session_id"] = cmt_result["sessionId"]
     if cmt_result.get("accountId"):
         creds["cmt_account_id"] = cmt_result["accountId"]
     if cmt_result.get("shortUserId") is not None:
         creds["cmt_short_user_id"] = cmt_result["shortUserId"]
-    # Initialize processing_sequence cursor if not already set
-    creds.setdefault("cmt_processing_sequence", 0)
 
     save_creds(creds)
     print("Credentials saved to keychain.")

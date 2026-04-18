@@ -257,14 +257,25 @@ def fetch_trips_for_month(car_trips_metadata: dict, year: int, month: int, creds
       mergedParams["startDate"] = "YYYY-MM-DD"
       mergedParams["endDate"] = "YYYY-MM-DD"
     """
-    request_info = car_trips_metadata.get("requestInfo") or {}
-    request = request_info.get("request") or {}
+    request_info = car_trips_metadata.get("requestInfo")
+    if not isinstance(request_info, dict):
+        raise SystemExit("TRIPS action metadata is missing requestInfo")
+    request = request_info.get("request")
+    if not isinstance(request, dict):
+        raise SystemExit("TRIPS requestInfo is missing request")
     initial_params = request_info.get("initialFilteringParams") or {}
+    if not isinstance(initial_params, dict):
+        raise SystemExit("TRIPS requestInfo.initialFilteringParams must be an object")
 
     method = (request.get("method") or "GET").upper()
-    path = request.get("path") or ""
+    path = request.get("path")
+    if not isinstance(path, str) or not path:
+        raise SystemExit("TRIPS request is missing path")
     service_params = request.get("serviceParams")
-    base_params = dict(request.get("params") or {})
+    request_params = request.get("params") or {}
+    if not isinstance(request_params, dict):
+        raise SystemExit("TRIPS request.params must be an object")
+    base_params = dict(request_params)
 
     merged = {**base_params, **initial_params}
     first_day = f"{year:04d}-{month:02d}-01"
