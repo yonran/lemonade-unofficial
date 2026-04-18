@@ -2,14 +2,27 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Optional
 
 import keyring
+from platformdirs import user_config_dir
 
 from lemonade._http import session, check
 
 SERVICE = "lemonade-insurance-cli"
 ACCOUNT = "credentials"
+
+# Non-secret preferences (email, device_id, account IDs, processing cursor).
+# macOS: ~/Library/Application Support/lemonade/config.json
+# Linux: ~/.config/lemonade/config.json
+# Windows: %APPDATA%\lemonade\config.json
+CONFIG_DIR = Path(user_config_dir("lemonade"))
+CONFIG_FILE = CONFIG_DIR / "config.json"
+
+# Only these keys are secrets — stored in the keychain.  Everything else goes
+# to the plain config file.
+_SECRET_KEYS = frozenset({"lemonade_access_token", "cmt_session_id"})
 
 LEMONADE_BASE = "https://api.lemonade.com/api/v1"
 CMT_BASE = "https://lemonade-prod.cmtelematics.com"
@@ -27,17 +40,48 @@ CMT_API_KEY = "7d6f749deefe4247ae0b3925365684e6"
 
 
 # ---------------------------------------------------------------------------
-# Keychain helpers
+# Config file helpers (non-secrets)
+# ---------------------------------------------------------------------------
+
+def load_config() -> dict:
+    """Return non-secret preferences from the config file, or {} if absent."""
+    try:
+        return json.loads(CONFIG_FILE.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_config(config: dict) -> None:
+    """Write non-secret preferences to the platform config file."""
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    CONFIG_FILE.write_text(json.dumps(config, indent=2, sort_keys=True) + "\n")
+
+
+# ---------------------------------------------------------------------------
+# Keychain helpers (secrets only)
 # ---------------------------------------------------------------------------
 
 def load_creds() -> Optional[dict]:
-    """Return stored credentials dict, or None if not present."""
+    """
+    Return merged credentials (config file + keychain), or None if not logged in.
+
+    Config file holds non-secrets (email, device_id, account IDs, processing
+    cursor).  Keychain holds only lemonade_access_token and cmt_session_id.
+    Secrets win on key collision so they are never shadowed by stale config.
+    """
     raw = keyring.get_password(SERVICE, ACCOUNT)
-    return json.loads(raw) if raw else None
+    if not raw:
+        return None
+    return {**load_config(), **json.loads(raw)}
 
 
 def save_creds(creds: dict) -> None:
-    keyring.set_password(SERVICE, ACCOUNT, json.dumps(creds))
+    """Split creds: non-secrets → config file, secrets → keychain."""
+    save_config({k: v for k, v in creds.items() if k not in _SECRET_KEYS})
+    keyring.set_password(
+        SERVICE, ACCOUNT,
+        json.dumps({k: v for k, v in creds.items() if k in _SECRET_KEYS}),
+    )
 
 
 def require_creds() -> dict:
