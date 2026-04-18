@@ -3,12 +3,28 @@ from __future__ import annotations
 
 import argparse
 import sys
+import uuid
 from datetime import datetime
 from pathlib import Path
 
 
 def _default_output_dir() -> Path:
     return Path.home() / "lemonade-data"
+
+
+def _generate_device_id() -> str:
+    """
+    Generate a fresh CMT device ID for this CLI installation.
+
+    Source: com.cmtelematics.mobilesdk.core.internal.appinfo.AppInfoManagerImpl
+    (classes5.jar) — AppInfoManagerImpl$generateDeviceId coroutine writes a new
+    UUID string into the Room `device_id` table on first run.  The format is a
+    random UUID in uppercase: e.g. F2C97EA9-2281-BE66-2EC8-43BF81CA1536
+    (confirmed from clog `device_id` field and DeviceIdDataStoreImpl.kt).
+    The device ID is never registered with the server; it is sent as the
+    X-Cmt-Deviceid header to identify the SDK instance.
+    """
+    return str(uuid.uuid4()).upper()
 
 
 # ---------------------------------------------------------------------------
@@ -28,8 +44,7 @@ def cmd_login(args: argparse.Namespace) -> int:
     existing = load_creds() or {}
 
     email = args.email or existing.get("lemonade_email") or input("Email: ").strip()
-    cmt_api_key = args.cmt_api_key or existing.get("cmt_api_key") or input("CMT API key: ").strip()
-    cmt_device_id = args.cmt_device_id or existing.get("cmt_device_id") or input("CMT device ID: ").strip()
+    cmt_device_id = args.cmt_device_id or existing.get("cmt_device_id") or _generate_device_id()
 
     # --- Lemonade OTP ---
     print(f"Sending Lemonade OTP to {email}...")
@@ -40,9 +55,9 @@ def cmd_login(args: argparse.Namespace) -> int:
 
     # --- CMT OTP ---
     print("Sending CMT OTP...")
-    cmt_login_step1(email, cmt_api_key, cmt_device_id)
+    cmt_login_step1(email, cmt_device_id)
     cmt_otp = input("CMT OTP code: ").strip()
-    cmt_result = cmt_login_step2(email, cmt_otp, cmt_api_key, cmt_device_id)
+    cmt_result = cmt_login_step2(email, cmt_otp, cmt_device_id)
     print("CMT login OK.")
 
     # Merge into creds (preserve existing processing_sequence if present)
@@ -51,7 +66,6 @@ def cmd_login(args: argparse.Namespace) -> int:
         "lemonade_email": email,
         "lemonade_access_token": lemonade_token,
         "cmt_session_id": cmt_result["sessionId"],
-        "cmt_api_key": cmt_api_key,
         "cmt_device_id": cmt_device_id,
         "saved_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
@@ -174,8 +188,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default="email",
         help="OTP delivery channel (default: email)",
     )
-    p_login.add_argument("--cmt-api-key", dest="cmt_api_key", help="CMT API key")
-    p_login.add_argument("--cmt-device-id", dest="cmt_device_id", help="CMT device ID")
+    p_login.add_argument(
+        "--cmt-device-id",
+        dest="cmt_device_id",
+        help="CMT device ID (auto-generated UUID if omitted; reused from saved creds on re-login)",
+    )
     p_login.set_defaults(func=cmd_login)
 
     # trips

@@ -17,6 +17,14 @@ CMT_BASE = "https://lemonade-prod.cmtelematics.com"
 APP_VERSION = "9.7.0"
 SDK_VERSION = "cmt-sdk-v13.3.1-rc23926-6cc2d90"
 
+# Static CMT API key embedded in the Lemonade APK at build time.
+# Source: com.cmtelematics.sdk.AppConfiguration (classes5.jar) reads
+# AndroidManifest meta-data key "com.cmtelematics.api_key"; there is no
+# runtime fallback (APIKEY_DEFAULT is empty). Extracted from
+# base.apk versionName=9.7.0 versionCode=90070000 (pulled 2026-04-14),
+# confirmed via cmt_sdk_persisted.xml key "api_key" on the same build.
+CMT_API_KEY = "7d6f749deefe4247ae0b3925365684e6"
+
 
 # ---------------------------------------------------------------------------
 # Keychain helpers
@@ -99,28 +107,28 @@ def lemonade_sign_in_otp(session_id: str, email: str, otp_code: str) -> str:
 # CMT OTP login
 # ---------------------------------------------------------------------------
 
-def _cmt_headers_no_session(cmt_api_key: str, cmt_device_id: str) -> dict:
+def _cmt_headers_no_session(cmt_device_id: str) -> dict:
     """CMT headers for pre-session requests (no X-Cmt-Session-id).
 
     Source: com.cmtelematics.sdk.PassThruRequester$CmtRequestBuilder (classes5.jar).
     """
     return {
-        "X-Cmt-Api-Key": cmt_api_key,
+        "X-Cmt-Api-Key": CMT_API_KEY,
         "X-Cmt-Deviceid": cmt_device_id,
         "X-Cmt-Version": f"{APP_VERSION}/android/{SDK_VERSION}",
         "X-Cmt-Locale": "en_US",
     }
 
 
-def _cmt_post_no_session(path: str, body: dict, cmt_api_key: str, cmt_device_id: str) -> dict:
+def _cmt_post_no_session(path: str, body: dict, cmt_device_id: str) -> dict:
     url = f"{CMT_BASE}{path}"
-    headers = _cmt_headers_no_session(cmt_api_key, cmt_device_id)
+    headers = _cmt_headers_no_session(cmt_device_id)
     resp = session().post(url, json=body, headers=headers)
     check(resp, f"CMT {path}")
     return resp.json()
 
 
-def cmt_login_step1(email: str, cmt_api_key: str, cmt_device_id: str) -> None:
+def cmt_login_step1(email: str, cmt_device_id: str) -> None:
     """
     POST /mobile/v3/login_step1 — initiate CMT OTP.
 
@@ -131,12 +139,11 @@ def cmt_login_step1(email: str, cmt_api_key: str, cmt_device_id: str) -> None:
     _cmt_post_no_session(
         "/mobile/v3/login_step1",
         {"email": email},
-        cmt_api_key,
         cmt_device_id,
     )
 
 
-def cmt_login_step2(email: str, auth_code: str, cmt_api_key: str, cmt_device_id: str) -> dict:
+def cmt_login_step2(email: str, auth_code: str, cmt_device_id: str) -> dict:
     """
     POST /mobile/v3/login_step2 — complete CMT OTP login.
 
@@ -149,7 +156,6 @@ def cmt_login_step2(email: str, auth_code: str, cmt_api_key: str, cmt_device_id:
     resp = _cmt_post_no_session(
         "/mobile/v3/login_step2",
         {"email": email, "authCode": auth_code},
-        cmt_api_key,
         cmt_device_id,
     )
     session_id = resp.get("sessionId")

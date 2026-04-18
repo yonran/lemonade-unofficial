@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 from lemonade._http import session, check
-from lemonade.auth import CMT_BASE, APP_VERSION, SDK_VERSION, refresh_cmt_session, save_creds
+from lemonade.auth import CMT_API_KEY, CMT_BASE, APP_VERSION, SDK_VERSION, refresh_cmt_session, save_creds
 
 
 # ---------------------------------------------------------------------------
@@ -24,7 +24,7 @@ def _cmt_headers(creds: dict) -> dict:
     Headers: X-Cmt-Api-Key, X-Cmt-Deviceid, X-Cmt-Version, X-Cmt-Locale, X-Cmt-Session-id.
     """
     return {
-        "X-Cmt-Api-Key": creds["cmt_api_key"],
+        "X-Cmt-Api-Key": CMT_API_KEY,
         "X-Cmt-Deviceid": creds["cmt_device_id"],
         "X-Cmt-Version": f"{APP_VERSION}/android/{SDK_VERSION}",
         "X-Cmt-Locale": "en_US",
@@ -193,11 +193,11 @@ def _s3_list_prefix(prefix: str, aws: dict) -> list:
     )
     url = f"https://{_S3_HOST}/?{query}"
     resp = session().get(url, headers=sig_headers)
-    if resp.status_code >= 400:
+    if (resp.status_code or 0) >= 400:
         # 403 is expected when CMT hasn't granted access; not fatal
         return []
     import xml.etree.ElementTree as ET
-    root = ET.fromstring(resp.text)
+    root = ET.fromstring(resp.text or "")
     ns = {"s3": "http://s3.amazonaws.com/2006-03-01"}
     return [k.text for k in root.findall(".//s3:Key", ns) if k.text]
 
@@ -239,8 +239,10 @@ def download_drive_detail(
     url = f"https://{_S3_HOST}/{encoded_key}"
     resp = session().get(url, headers=sig_headers)
     check(resp, f"S3 {target_key}")
+    content = resp.content
+    assert isinstance(content, bytes), f"unexpected S3 content type: {type(content)}"
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(resp.content)
+    dest.write_bytes(content)
     return True
 
 

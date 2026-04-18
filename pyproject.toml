@@ -17,3 +17,8 @@ lemonade = "lemonade.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[dependency-groups]
+dev = [
+    "pyright>=1.1.408",
+]

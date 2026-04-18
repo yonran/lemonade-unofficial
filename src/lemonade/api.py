@@ -182,7 +182,7 @@ def _scan_actions_for_trips(
     return None
 
 
-def discover_trips_request(creds: dict) -> Optional[dict]:
+def discover_trips_request(creds: dict) -> dict:
     """
     Walk the Lemonade dashboard and all page routes to find a TRIPS action.
 

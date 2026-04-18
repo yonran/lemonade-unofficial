@@ -5,6 +5,7 @@ import re
 from typing import Optional
 
 import tls_client
+from tls_client.response import Response
 
 # Singleton session — reused across all requests so the underlying Go runtime
 # is initialised once.  okhttp4_android_13 matches the TLS fingerprint of the
@@ -37,7 +38,7 @@ def _short_body(text: str, limit: int = 600) -> str:
     return text
 
 
-def check(resp: tls_client.response.Response, label: str) -> None:
+def check(resp: Response, label: str) -> None:
     """Raise SystemExit with a clear message if the response is an HTTP error."""
-    if resp.status_code >= 400:
-        raise SystemExit(f"{label} error {resp.status_code}: {_short_body(resp.text)}")
+    if (resp.status_code or 0) >= 400:
+        raise SystemExit(f"{label} error {resp.status_code}: {_short_body(resp.text or '')}")
