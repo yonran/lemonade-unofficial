@@ -14,10 +14,10 @@ SERVICE = "lemonade-insurance-cli"
 ACCOUNT = "credentials"
 
 # Non-secret preferences (email, device_id, account IDs, processing cursor).
-# macOS: ~/Library/Application Support/lemonade/config.json
-# Linux: ~/.config/lemonade/config.json
-# Windows: %APPDATA%\lemonade\config.json
-CONFIG_DIR = Path(user_config_dir("lemonade"))
+# macOS: ~/Library/Application Support/lemonade-insurance-cli/config.json
+# Linux: ~/.config/lemonade-insurance-cli/config.json
+# Windows: %APPDATA%\lemonade-insurance-cli\config.json
+CONFIG_DIR = Path(user_config_dir("lemonade-insurance-cli"))
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
 # Only these keys are secrets — stored in the keychain.  Everything else goes
