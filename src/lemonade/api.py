@@ -171,9 +171,12 @@ def _scan_actions_for_trips(
     if isinstance(obj, dict):
         action_type = obj.get("type")
         if str(action_type).upper() == "TRIPS":
-            if "metadata" in obj:
-                return obj.get("metadata")
-            return obj.get("data")
+            metadata = obj.get("metadata")
+            if isinstance(metadata, dict):
+                return metadata
+            data = obj.get("data")
+            if isinstance(data, dict) and isinstance(data.get("requestInfo"), dict):
+                return data
 
         # Favor known action-bearing values first, then fall back to every value.
         priority_keys = ("action", "metadata", "data", "dialog", "actions", "items")
@@ -293,8 +296,8 @@ def fetch_trips_for_month(car_trips_metadata: dict, year: int, month: int, creds
     base_params = dict(request_params)
 
     merged = {**base_params, **initial_params}
-    first_day = f"{year:04d}-{month:02d}-01"
-    last_day = f"{year:04d}-{month:02d}-{calendar.monthrange(year, month)[1]:02d}"
+    first_day = f"{year:04d}-{month:02d}-01T00:00:00Z"
+    last_day = f"{year:04d}-{month:02d}-{calendar.monthrange(year, month)[1]:02d}T23:59:59Z"
     merged["startDate"] = first_day
     merged["endDate"] = last_day
 

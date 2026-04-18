@@ -56,6 +56,26 @@ class ApiTests(unittest.TestCase):
             {"requestInfo": {"request": {"path": "y"}}},
         )
 
+    def test_scan_actions_for_trips_descends_presentation_item(self):
+        payload = {
+            "actionsData": {
+                "actions": [
+                    {
+                        "type": "trips",
+                        "title": "Trips",
+                        "action": {
+                            "type": "trips",
+                            "data": {"requestInfo": {"request": {"path": "z"}}},
+                        },
+                    }
+                ]
+            }
+        }
+        self.assertEqual(
+            api._scan_actions_for_trips(payload),
+            {"requestInfo": {"request": {"path": "z"}}},
+        )
+
     def test_iter_month_range_is_chronological_and_inclusive(self):
         self.assertEqual(
             list(api.iter_month_range(2025, 11, 2026, 2)),
@@ -118,6 +138,32 @@ class ApiTests(unittest.TestCase):
                 api.fetch_trips_for_month({"requestInfo": {"request": {}}}, 2026, 4, {})
         self.assertIn("missing path", str(ctx.exception))
         mobile_request.assert_not_called()
+
+    def test_fetch_trips_for_month_uses_full_utc_month_bounds(self):
+        metadata = {
+            "requestInfo": {
+                "request": {
+                    "method": "GET",
+                    "path": "/trips/policy",
+                    "params": {"policyId": "policy"},
+                },
+                "initialFilteringParams": {"startDate": "old", "endDate": "old"},
+            }
+        }
+        with mock.patch.object(api, "_mobile_request", return_value={"sections": []}) as mobile_request:
+            api.fetch_trips_for_month(metadata, 2026, 4, {})
+
+        args = mobile_request.call_args.args
+        self.assertEqual(args[0], "GET")
+        self.assertEqual(args[1], "/trips/policy")
+        self.assertEqual(
+            args[2],
+            {
+                "policyId": "policy",
+                "startDate": "2026-04-01T00:00:00Z",
+                "endDate": "2026-04-30T23:59:59Z",
+            },
+        )
 
 
 if __name__ == "__main__":
