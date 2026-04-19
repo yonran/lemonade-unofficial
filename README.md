@@ -3,6 +3,12 @@
 Unofficial desktop export CLI for [Lemonade Insurance](https://www.lemonade.com/)
 account data, reverse-engineered from Android app API behavior.
 
+Purpose: the website (https://me.lemonade.com/) does not currently have any way
+to view the historical or current bill, historical trips, or next payment date.
+These data are only publicly exposed using the iOS and Android apps.
+To look at these outside of the phone (e.g. to ask `claude` code to double check the bills),
+we have to use the mobile API from the desktop.
+
 Lemonade's car insurance product tracks driving behavior through two systems:
 
 - **Lemonade mobile API** — the primary app backend. It serves the Trips screen
