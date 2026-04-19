@@ -23,4 +23,6 @@ where = ["src"]
 [dependency-groups]
 dev = [
     "pyright>=1.1.408",
+    "ruff>=0.11.0",
+    "ty>=0.0.1a1",
 ]
