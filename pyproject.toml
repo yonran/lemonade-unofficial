@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "lemonade-insurance-cli"
 version = "0.1.0"
 requires-python = ">=3.9"
+license = "MIT"
 dependencies = [
     "keyring",
     "platformdirs>=4.4.0",
