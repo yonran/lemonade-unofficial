@@ -5,6 +5,8 @@ from argparse import Namespace
 from typing import cast
 from unittest import mock
 
+from keyring.errors import KeyringError
+
 from lemonade import _http, cli
 from lemonade import auth
 from tls_client.response import Response
@@ -48,7 +50,7 @@ class CliHttpTests(unittest.TestCase):
 
     def test_login_saves_lemonade_creds_before_cmt_failure(self):
         saved = []
-        args = Namespace(email="u@example.com", channel="email", cmt_device_id=None)
+        args = Namespace(email="u@example.com", channel="email", cmt_device_id=None, skip_cmt=False)
         with mock.patch("lemonade.auth.load_creds", return_value={}), \
              mock.patch("lemonade.auth.lemonade_presign", return_value="session"), \
              mock.patch("lemonade.auth.lemonade_sign_in_otp", return_value="token"), \
@@ -56,11 +58,26 @@ class CliHttpTests(unittest.TestCase):
              mock.patch("lemonade.auth.save_creds", side_effect=lambda creds: saved.append(dict(creds))), \
              mock.patch("builtins.input", return_value="123456"), \
              redirect_stdout(io.StringIO()):
-            with self.assertRaises(SystemExit):
-                cli.cmd_login(args)
+            self.assertEqual(cli.cmd_login(args), 0)
         self.assertEqual(saved[0]["lemonade_access_token"], "token")
         self.assertEqual(saved[0]["lemonade_email"], "u@example.com")
         self.assertIn("cmt_device_id", saved[0])
+        self.assertNotIn("cmt_session_id", saved[0])
+
+    def test_login_skip_cmt_saves_only_lemonade_creds(self):
+        saved = []
+        args = Namespace(email="u@example.com", channel="email", cmt_device_id=None, skip_cmt=True)
+        with mock.patch("lemonade.auth.load_creds", return_value={}), \
+             mock.patch("lemonade.auth.lemonade_presign", return_value="session"), \
+             mock.patch("lemonade.auth.lemonade_sign_in_otp", return_value="token"), \
+             mock.patch("lemonade.auth.cmt_login_step1") as cmt_step1, \
+             mock.patch("lemonade.auth.save_creds", side_effect=lambda creds: saved.append(dict(creds))), \
+             mock.patch("builtins.input", return_value="123456"), \
+             redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.cmd_login(args), 0)
+        cmt_step1.assert_not_called()
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0]["lemonade_access_token"], "token")
         self.assertNotIn("cmt_session_id", saved[0])
 
     def test_cmt_trips_reports_missing_cmt_session(self):
@@ -84,6 +101,61 @@ class CliHttpTests(unittest.TestCase):
         stored = set_password.call_args.args[2]
         self.assertIn('"lemonade_access_token": "tok"', stored)
         self.assertIn('"cmt_session_id": "cmt"', stored)
+
+    def test_auth_status_reports_loaded_key_names_without_values(self):
+        status = {
+            "service": "svc",
+            "account": "acct",
+            "config_file": "/tmp/config.json",
+            "config_exists": True,
+            "config_error": None,
+            "config_keys": ["cmt_device_id", "lemonade_email"],
+            "keyring_backend": "Keyring",
+            "keyring_raw_present": True,
+            "keyring_error": None,
+            "secret_keys": ["cmt_session_id", "lemonade_access_token"],
+            "ready_for_trips": True,
+            "ready_for_cmt_trips": True,
+            "missing_trips_keys": [],
+            "missing_cmt_trips_keys": [],
+        }
+        out = io.StringIO()
+        with mock.patch("lemonade.auth.inspect_credential_status", return_value=status), \
+             redirect_stdout(out):
+            self.assertEqual(cli.cmd_auth_status(Namespace()), 0)
+        text = out.getvalue()
+        self.assertIn("trips: yes", text)
+        self.assertIn("lemonade_access_token", text)
+        self.assertNotIn("secret-token-value", text)
+
+    def test_auth_status_returns_nonzero_on_keychain_error(self):
+        status = {
+            "service": "svc",
+            "account": "acct",
+            "config_file": "/tmp/config.json",
+            "config_exists": True,
+            "config_error": None,
+            "config_keys": ["lemonade_email"],
+            "keyring_backend": "Keyring",
+            "keyring_raw_present": False,
+            "keyring_error": "KeyringError: Can't get password",
+            "secret_keys": [],
+            "ready_for_trips": False,
+            "ready_for_cmt_trips": False,
+            "missing_trips_keys": ["lemonade_access_token"],
+            "missing_cmt_trips_keys": ["cmt_device_id", "cmt_session_id"],
+        }
+        out = io.StringIO()
+        with mock.patch("lemonade.auth.inspect_credential_status", return_value=status), \
+             redirect_stdout(out):
+            self.assertEqual(cli.cmd_auth_status(Namespace()), 1)
+        self.assertIn("keychain error: KeyringError", out.getvalue())
+
+    def test_require_creds_reports_keychain_error_without_traceback(self):
+        with mock.patch("keyring.get_password", side_effect=KeyringError("no access")):
+            with self.assertRaises(SystemExit) as ctx:
+                auth.require_creds()
+        self.assertIn("Cannot read credentials from keychain", str(ctx.exception))
 
 
 if __name__ == "__main__":

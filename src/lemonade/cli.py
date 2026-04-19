@@ -1,4 +1,4 @@
-"""CLI entry point — argparse subcommands: login, trips, cmt-trips, statements, account."""
+"""CLI entry point — argparse subcommands for Lemonade data export."""
 from __future__ import annotations
 
 import argparse
@@ -62,10 +62,22 @@ def cmd_login(args: argparse.Namespace) -> int:
     }
     creds.setdefault("cmt_processing_sequence", 0)
     save_creds(creds)
+    print("Lemonade credentials saved.")
+
+    if args.skip_cmt:
+        return 0
 
     # --- CMT OTP ---
     print("Sending CMT OTP...")
-    cmt_login_step1(email, cmt_device_id)
+    try:
+        cmt_login_step1(email, cmt_device_id)
+    except SystemExit as exc:
+        print(
+            "CMT login skipped after failure: "
+            f"{exc}. Lemonade Trips credentials are saved.",
+            file=sys.stderr,
+        )
+        return 0
     cmt_otp = input("CMT OTP code: ").strip()
     cmt_result = cmt_login_step2(email, cmt_otp, cmt_device_id)
     print("CMT login OK.")
@@ -77,8 +89,54 @@ def cmd_login(args: argparse.Namespace) -> int:
         creds["cmt_short_user_id"] = cmt_result["shortUserId"]
 
     save_creds(creds)
-    print("Credentials saved to keychain.")
+    print("CMT credentials saved.")
     return 0
+
+
+# ---------------------------------------------------------------------------
+# auth-status
+# ---------------------------------------------------------------------------
+
+def _yes_no(value: bool) -> str:
+    return "yes" if value else "no"
+
+
+def cmd_auth_status(_args: argparse.Namespace) -> int:
+    from lemonade.auth import inspect_credential_status
+
+    status = inspect_credential_status()
+    print("Credential storage:")
+    print(f"  config file: {status['config_file']}")
+    print(f"  config exists: {_yes_no(status['config_exists'])}")
+    print(f"  keychain service: {status['service']}")
+    print(f"  keychain account: {status['account']}")
+    print(f"  keychain backend: {status['keyring_backend']}")
+    print(f"  keychain item present: {_yes_no(status['keyring_raw_present'])}")
+    print("")
+    print("Loaded key names:")
+    print(f"  config: {', '.join(status['config_keys']) or '(none)'}")
+    print(f"  keychain: {', '.join(status['secret_keys']) or '(none)'}")
+    print("")
+    print("Readiness:")
+    print(f"  trips: {_yes_no(status['ready_for_trips'])}")
+    if status["missing_trips_keys"]:
+        print(f"    missing: {', '.join(status['missing_trips_keys'])}")
+    print(f"  cmt-trips: {_yes_no(status['ready_for_cmt_trips'])}")
+    if status["missing_cmt_trips_keys"]:
+        print(f"    missing: {', '.join(status['missing_cmt_trips_keys'])}")
+
+    errors = []
+    if status["config_error"]:
+        errors.append(f"config error: {status['config_error']}")
+    if status["keyring_error"]:
+        errors.append(f"keychain error: {status['keyring_error']}")
+    if errors:
+        print("")
+        print("Errors:")
+        for error in errors:
+            print(f"  {error}")
+
+    return 0 if status["ready_for_trips"] else 1
 
 
 # ---------------------------------------------------------------------------
@@ -200,7 +258,19 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="cmt_device_id",
         help="CMT device ID (auto-generated UUID if omitted; reused from saved creds on re-login)",
     )
+    p_login.add_argument(
+        "--skip-cmt",
+        action="store_true",
+        help="Only store Lemonade credentials; skip CMT OTP login",
+    )
     p_login.set_defaults(func=cmd_login)
+
+    # auth-status
+    p_auth_status = sub.add_parser(
+        "auth-status",
+        help="Check whether stored credential keys are loaded and ready",
+    )
+    p_auth_status.set_defaults(func=cmd_auth_status)
 
     # trips
     p_trips = sub.add_parser(

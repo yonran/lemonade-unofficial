@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 import keyring
+from keyring.errors import KeyringError
 from platformdirs import user_config_dir
 
 from lemonade._http import session, check
@@ -23,6 +24,8 @@ CONFIG_FILE = CONFIG_DIR / "config.json"
 # Only these keys are secrets — stored in the keychain.  Everything else goes
 # to the plain config file.
 _SECRET_KEYS = frozenset({"lemonade_access_token", "cmt_session_id"})
+_TRIPS_KEYS = ("lemonade_access_token",)
+_CMT_TRIPS_KEYS = ("cmt_device_id", "cmt_session_id")
 
 LEMONADE_BASE = "https://api.lemonade.com/api/v1"
 CMT_BASE = "https://lemonade-prod.cmtelematics.com"
@@ -38,6 +41,14 @@ SDK_VERSION = "cmt-sdk-v13.3.1-rc23926-6cc2d90"
 # base.apk versionName=9.7.0 versionCode=90070000 (pulled 2026-04-14),
 # confirmed via cmt_sdk_persisted.xml key "api_key" on the same build.
 CMT_API_KEY = "7d6f749deefe4247ae0b3925365684e6"
+
+
+class CredentialStoreError(RuntimeError):
+    """Raised when the local credential store cannot be read or written."""
+
+
+def _credential_error(exc: BaseException) -> str:
+    return f"{type(exc).__name__}: {exc}"
 
 
 # ---------------------------------------------------------------------------
@@ -70,7 +81,10 @@ def load_creds() -> Optional[dict]:
     cursor).  Keychain holds only lemonade_access_token and cmt_session_id.
     Secrets win on key collision so they are never shadowed by stale config.
     """
-    raw = keyring.get_password(SERVICE, ACCOUNT)
+    try:
+        raw = keyring.get_password(SERVICE, ACCOUNT)
+    except KeyringError as exc:
+        raise CredentialStoreError(f"Cannot read credentials from keychain: {exc}") from exc
     if not raw:
         return None
     return {**load_config(), **json.loads(raw)}
@@ -83,27 +97,88 @@ def save_creds(creds: dict) -> None:
     drop the Lemonade access token, and vice versa.
     """
     existing_config = load_config()
-    existing_raw = keyring.get_password(SERVICE, ACCOUNT)
+    try:
+        existing_raw = keyring.get_password(SERVICE, ACCOUNT)
+    except KeyringError as exc:
+        raise CredentialStoreError(f"Cannot read credentials from keychain: {exc}") from exc
     existing_secrets = json.loads(existing_raw) if existing_raw else {}
 
     save_config({
         **existing_config,
         **{k: v for k, v in creds.items() if k not in _SECRET_KEYS},
     })
-    keyring.set_password(
-        SERVICE, ACCOUNT,
-        json.dumps({
-            **existing_secrets,
-            **{k: v for k, v in creds.items() if k in _SECRET_KEYS},
-        }),
-    )
+    try:
+        keyring.set_password(
+            SERVICE, ACCOUNT,
+            json.dumps({
+                **existing_secrets,
+                **{k: v for k, v in creds.items() if k in _SECRET_KEYS},
+            }),
+        )
+    except KeyringError as exc:
+        raise CredentialStoreError(f"Cannot write credentials to keychain: {exc}") from exc
 
 
 def require_creds() -> dict:
-    creds = load_creds()
+    try:
+        creds = load_creds()
+    except CredentialStoreError as exc:
+        raise SystemExit(str(exc)) from exc
     if creds is None:
         raise SystemExit("No credentials found. Run `lemonade login` first.")
     return creds
+
+
+def inspect_credential_status() -> dict:
+    """
+    Inspect local credential storage without exposing secret values.
+
+    Returns key names and readiness booleans so `lemonade auth-status` can debug
+    config-file edits, Keychain access failures, and incomplete login state.
+    """
+    config: dict = {}
+    config_error = None
+    if CONFIG_FILE.exists():
+        try:
+            config = json.loads(CONFIG_FILE.read_text())
+        except (OSError, json.JSONDecodeError) as exc:
+            config_error = _credential_error(exc)
+
+    keyring_backend = type(keyring.get_keyring()).__name__
+    secrets: dict = {}
+    keyring_error = None
+    keyring_raw_present = False
+    try:
+        raw = keyring.get_password(SERVICE, ACCOUNT)
+        keyring_raw_present = raw is not None
+        if raw:
+            try:
+                secrets = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                keyring_error = f"Stored keychain payload is not JSON: {_credential_error(exc)}"
+    except KeyringError as exc:
+        keyring_error = _credential_error(exc)
+
+    merged = {**config, **secrets}
+    missing_trips = [key for key in _TRIPS_KEYS if not merged.get(key)]
+    missing_cmt = [key for key in _CMT_TRIPS_KEYS if not merged.get(key)]
+
+    return {
+        "service": SERVICE,
+        "account": ACCOUNT,
+        "config_file": str(CONFIG_FILE),
+        "config_exists": CONFIG_FILE.exists(),
+        "config_error": config_error,
+        "config_keys": sorted(config.keys()),
+        "keyring_backend": keyring_backend,
+        "keyring_raw_present": keyring_raw_present,
+        "keyring_error": keyring_error,
+        "secret_keys": sorted(secrets.keys()),
+        "ready_for_trips": not missing_trips and not config_error and not keyring_error,
+        "ready_for_cmt_trips": not missing_cmt and not config_error and not keyring_error,
+        "missing_trips_keys": missing_trips,
+        "missing_cmt_trips_keys": missing_cmt,
+    }
 
 
 # ---------------------------------------------------------------------------
