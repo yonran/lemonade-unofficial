@@ -49,8 +49,10 @@ apktool-9.30.0/res/values/strings.xml:1538
 
 The Android app uses Ktor with OkHttp for the Lemonade mobile API. The CLI uses
 the local `lemonade._http` session abstraction, currently backed by
-`tls-client`, because plain Python/curl style TLS fingerprints previously
-reached Cloudflare but were blocked with `403` / browser signature errors.
+`curl_cffi` with `chrome_android` impersonation. Live testing on 2026-04-19
+showed that plain `urllib` still reaches Cloudflare but is blocked with `403`
+Error 1010 / browser signature errors, while `curl_cffi` can fetch `GET
+/account`, payment history, and receipt PDFs without corrupting response bytes.
 
 Live OkHttp testing also showed that Lemonade requires:
 
@@ -471,7 +473,10 @@ not enough to fetch `.gz` detail objects.
 Implemented Lemonade mobile API endpoints:
 
 ```http
+GET /public/api/v1/account
 GET /public/api/v1/billing/details
+GET /public/api/v1/payments_history?carPolicies=...
+POST /public/api/v1/payments_history/receipts
 GET /public/api/v1/users/user_settings
 GET /public/api/v1/account/privacy_settings
 GET /public/api/v1/dashboard/notifications
@@ -488,10 +493,92 @@ The CLI writes these as raw JSON under:
 <output>/account/
 ```
 
-Payment history is currently inferred from fields returned by
-`billing/details` if present. If Lemonade serves payment history as a
-server-supplied dynamic request, that request still needs to be wired into this
-CLI.
+The payment-history entrypoint is not `billing/details`. In Lemonade Android
+9.30.0 the app fetches `GET /account`; the account response contains a "Payments
+History" item whose action is `openPaymentHistory` and whose `data.request`
+points at `/payments_history` with the user's car policy ids.
+
+Disassembly references:
+
+- `hahaha.V3.a()` constructs `NetworkParams(path="account")` and decodes
+  `com.lemoandeinc.model.account.AccountDto`.
+- `com.lemoandeinc.model.common.Metadata$PaymentHistory` has a single serialized
+  `request` field.
+- `PaymentHistoryViewModel$fetchHistory$1` reads that request and passes it to
+  `hahaha.Uz0`.
+- `PaymentHistoryRepositoryImpl.a(request)` sends the dynamic request and
+  decodes `com.lemoandeinc.model.common.PaymentHistoryDto`.
+
+The live 9.30 account response showed:
+
+```json
+{
+  "type": "openPaymentHistory",
+  "data": {
+    "request": {
+      "method": "GET",
+      "path": "/payments_history",
+      "params": {
+        "carPolicies": "..."
+      },
+      "serviceParams": {
+        "name": "mobile-api"
+      }
+    }
+  }
+}
+```
+
+`PaymentHistoryDto.sections[].items[]` contains the historical rows shown by the
+app. Each item can carry a downloadable URL action:
+
+```json
+{
+  "type": "url",
+  "data": {
+    "downloadable": true,
+    "fileExtension": "pdf",
+    "dynamicUrl": {
+      "method": "POST",
+      "path": "payments_history/receipts",
+      "params": {
+        "policyId": "...",
+        "productType": "Car",
+        "userId": "...",
+        "transactionId": "...",
+        "invoiceId": "..."
+      },
+      "serviceParams": {
+        "name": "mobile-api"
+      }
+    }
+  }
+}
+```
+
+Live testing confirmed the receipt POST returns `302` to
+`https://icebox.lemonade.com/tokens/...`; following the redirect downloads a
+`%PDF-1.7` file. The Icebox response must be read as raw bytes. A live
+experiment on 2026-04-19 showed that allowing `tls-client` to follow this
+redirect produced files whose PDF binary comment bytes were replaced with UTF-8
+replacement characters (`ef bf bd`), making the PDFs unreadable even though
+`file(1)` still recognized them as PDF 1.7. The CLI now stops at the
+authenticated Lemonade `302`, reads the Icebox token URL with a byte-preserving
+client, verifies the `%PDF-` header, and refetches existing receipt PDFs whose
+headers contain replacement bytes. The primary HTTP backend was subsequently
+changed from `tls-client` to `curl_cffi`; the explicit redirect handling remains
+as a conservative guard for downloadable binary files.
+
+The CLI therefore writes:
+
+```text
+<output>/statements/billing_details.json
+<output>/statements/account.json
+<output>/statements/payment_history_request.json
+<output>/statements/payment_history.json
+<output>/statements/receipts/*.pdf
+<output>/statements/receipts/*.pdf.json
+```
 
 ## Credential Storage
 
@@ -529,5 +616,6 @@ to see which credential keys are loaded.
   the CLI cannot synthesize it safely; it fails closed instead.
 - CMT S3 `.gz` details remain best-effort and are only downloaded when the key
   appears in an allowed S3 listing.
-- Payment history beyond `billing/details` may require another dynamic request
-  if Lemonade stops embedding payment rows in that response.
+- Payment history and receipt PDFs depend on the account-supplied dynamic
+  request. If the account response omits `openPaymentHistory`, the CLI has no
+  static fallback path.

@@ -147,7 +147,12 @@ lemonade account --output-dir ~/lemonade-data
 ```
 
 These use Lemonade mobile API headers and write raw JSON files under
-`statements/` and `account/`.
+`statements/` and `account/`. `lemonade statements` follows the app's account
+flow: it fetches the account screen, extracts the server-supplied Payments
+History request, downloads `payment_history.json`, and saves each available
+receipt PDF under `statements/receipts/`. Receipt downloads follow the app's
+redirect to Icebox, but the final PDF is read as raw bytes so binary PDF data is
+not text-decoded on the way to disk.
 
 ## Development
 

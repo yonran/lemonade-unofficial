@@ -2,14 +2,13 @@ import io
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from argparse import Namespace
-from typing import cast
+from typing import Any, cast
 from unittest import mock
 
 from keyring.errors import KeyringError
 
 from lemonade import _http, cli
 from lemonade import auth
-from tls_client.response import Response
 
 
 class CliHttpTests(unittest.TestCase):
@@ -40,7 +39,7 @@ class CliHttpTests(unittest.TestCase):
             )
 
         with self.assertRaises(SystemExit) as ctx:
-            _http.check(cast(Response, Resp()), "label")
+            _http.check(cast(Any, Resp()), "label")
         message = str(ctx.exception)
         self.assertIn("label error 401", message)
         self.assertIn("Bearer <redacted>", message)

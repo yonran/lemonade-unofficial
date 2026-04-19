@@ -7,6 +7,9 @@ import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Optional
+from urllib.error import HTTPError, URLError
+from urllib.parse import urljoin
+from urllib.request import Request, urlopen
 
 from lemonade._http import session, check
 from lemonade.auth import APP_VERSION_CODE
@@ -108,6 +111,78 @@ def _mobile_request(
         resp = session().execute_request(method, url, json=body, headers=headers)  # POST/PUT/PATCH/DELETE
     check(resp, f"Lemonade {method} {path}")
     return resp.json()
+
+
+def _mobile_file_request(dynamic_request: dict, creds: dict) -> tuple[bytes, str]:
+    """
+    Execute a server-supplied downloadable request and return bytes plus final URL.
+
+    The payment-history receipt flow returns HTTP 302 to icebox.lemonade.com; the
+    Android app follows that redirect and saves/opens the resulting PDF.
+    """
+    method = (dynamic_request.get("method") or "GET").upper()
+    path = dynamic_request.get("path")
+    if not isinstance(path, str) or not path:
+        raise SystemExit("download request is missing path")
+    params = dynamic_request.get("params") or {}
+    if not isinstance(params, dict):
+        raise SystemExit("download request params must be an object")
+    url = f"{_service_base_url(dynamic_request.get('serviceParams'))}/{path.lstrip('/')}"
+    headers = _lemonade_headers(creds.get("lemonade_access_token"))
+    if method == "GET":
+        resp = session().get(url, params=params, headers=headers, allow_redirects=False)
+    elif method == "POST":
+        resp = session().post(url, json=params, headers=headers, allow_redirects=False)
+    else:
+        resp = session().execute_request(
+            method,
+            url,
+            json=params,
+            headers=headers,
+            allow_redirects=False,
+        )
+
+    if 300 <= (resp.status_code or 0) < 400:
+        location = _response_header(resp.headers, "location")
+        if not location:
+            raise SystemExit(f"Lemonade download {method} {path} redirected without Location")
+        return _read_redirect_download(urljoin(url, location), method, path)
+
+    check(resp, f"Lemonade download {method} {path}")
+    content = resp.content
+    if not isinstance(content, bytes):
+        raise SystemExit(f"Lemonade download {method} {path} returned non-bytes content")
+    return content, getattr(resp, "url", url) or url
+
+
+def _response_header(headers: dict, name: str) -> Optional[str]:
+    for key, value in headers.items():
+        if str(key).lower() != name.lower():
+            continue
+        if isinstance(value, list):
+            return str(value[0]) if value else None
+        return str(value)
+    return None
+
+
+def _read_redirect_download(url: str, method: str, path: str) -> tuple[bytes, str]:
+    """
+    Read a public download URL as raw bytes.
+
+    The receipt URL is public after Lemonade returns the authenticated 302. Read
+    the token URL with the stdlib HTTP stack so downloadable binary files have a
+    byte-exact path that does not depend on impersonation-client response
+    decoding behavior.
+    """
+    request = Request(url, headers={"User-Agent": "okhttp/4.12.0", "Accept": "*/*"})
+    try:
+        with urlopen(request, timeout=60) as response:
+            return response.read(), response.geturl()
+    except HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")[:600]
+        raise SystemExit(f"Lemonade download {method} {path} redirect error {exc.code}: {body}") from exc
+    except URLError as exc:
+        raise SystemExit(f"Lemonade download {method} {path} redirect failed: {exc}") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -443,11 +518,203 @@ def fetch_billing_details(creds: dict) -> dict:
     return _mobile_request("GET", "billing/details", None, None, creds)
 
 
+def fetch_account(creds: dict) -> dict:
+    """
+    GET /public/api/v1/account
+
+    Source: hahaha.V3.a() constructs NetworkParams(path="account", ...) and
+    decodes com.lemoandeinc.model.account.AccountDto. In 9.30.0 this account
+    response contains the Payments History row with Action.type openPaymentHistory
+    and data.request for /payments_history.
+    """
+    return _mobile_request("GET", "account", None, None, creds)
+
+
+def _scan_actions_by_type(
+    obj: Any,
+    wanted: set[str],
+    depth: int = 0,
+    seen: Optional[set] = None,
+) -> Optional[dict]:
+    if depth > 40:
+        return None
+    if seen is None:
+        seen = set()
+    if isinstance(obj, (dict, list)):
+        obj_id = id(obj)
+        if obj_id in seen:
+            return None
+        seen.add(obj_id)
+    if isinstance(obj, dict):
+        action_type = obj.get("type")
+        if isinstance(action_type, str) and action_type.lower() in wanted:
+            return obj
+        for key in ("action", "metadata", "data", "sections", "items", "sectionsData"):
+            if key not in obj:
+                continue
+            found = _scan_actions_by_type(obj[key], wanted, depth + 1, seen)
+            if found is not None:
+                return found
+        for key, value in obj.items():
+            if key in {"action", "metadata", "data", "sections", "items", "sectionsData"}:
+                continue
+            found = _scan_actions_by_type(value, wanted, depth + 1, seen)
+            if found is not None:
+                return found
+    elif isinstance(obj, list):
+        for item in obj:
+            found = _scan_actions_by_type(item, wanted, depth + 1, seen)
+            if found is not None:
+                return found
+    return None
+
+
+def discover_payment_history_request(account: dict) -> dict:
+    """
+    Extract the Payments History dynamic request from AccountDto.
+
+    Source: AccountDto contains sectionsData.sections[].items[].action. The
+    Payments History item has Action.type openPaymentHistory and data.request.
+    ActionDeserializer parses openPaymentHistory metadata as
+    Metadata.PaymentHistory, whose only field is request; PaymentHistoryViewModel
+    then sends that request and decodes PaymentHistoryDto.
+    """
+    action = _scan_actions_by_type(account, {"openpaymenthistory", "payment_history"})
+    if not action:
+        raise SystemExit("No openPaymentHistory action found in account response")
+    data = action.get("data") or action.get("metadata") or {}
+    if not isinstance(data, dict):
+        raise SystemExit("openPaymentHistory action data is not an object")
+    request = data.get("request")
+    if not isinstance(request, dict):
+        raise SystemExit("openPaymentHistory action is missing data.request")
+    return request
+
+
+def fetch_payment_history(payment_history_request: dict, creds: dict) -> dict:
+    """
+    Fetch PaymentHistoryDto using the account-supplied request.
+
+    Source: PaymentHistoryRepositoryImpl.a(request) calls GeneralRemoteDataSource
+    with response type com.lemoandeinc.model.common.PaymentHistoryDto.
+    """
+    method = (payment_history_request.get("method") or "GET").upper()
+    path = payment_history_request.get("path")
+    if not isinstance(path, str) or not path:
+        raise SystemExit("payment history request is missing path")
+    params = payment_history_request.get("params") or {}
+    if not isinstance(params, dict):
+        raise SystemExit("payment history request params must be an object")
+    service_params = payment_history_request.get("serviceParams")
+    if method == "GET":
+        return _mobile_request("GET", path, dict(params), None, creds, service_params)
+    return _mobile_request(method, path, None, dict(params), creds, service_params)
+
+
+def _iter_payment_history_items(payment_history: dict) -> Iterable[tuple[str, int, dict]]:
+    sections = payment_history.get("sections") or []
+    for section in sections:
+        if not isinstance(section, dict):
+            continue
+        title = section.get("title") or {}
+        year = ""
+        if isinstance(title, dict):
+            year = str(title.get("text") or "")
+        items = section.get("items") or []
+        for index, item in enumerate(items):
+            if isinstance(item, dict):
+                yield year, index, item
+
+
+def _rich_text_text(value: Any) -> str:
+    if isinstance(value, dict):
+        text = value.get("text")
+        return str(text) if text is not None else ""
+    return str(value) if value is not None else ""
+
+
+def _receipt_filename(year: str, index: int, item: dict, extension: str) -> str:
+    action = item.get("action") or {}
+    data = action.get("data") if isinstance(action, dict) else {}
+    dynamic_url = data.get("dynamicUrl") if isinstance(data, dict) else {}
+    params = dynamic_url.get("params") if isinstance(dynamic_url, dict) else {}
+    stem = None
+    if isinstance(params, dict):
+        stem = params.get("invoiceId") or params.get("transactionId")
+    if not stem:
+        date = _rich_text_text(item.get("subValue")) or f"item-{index + 1}"
+        title = _rich_text_text(item.get("title")) or "payment"
+        stem = f"{year}-{date}-{title}"
+    safe = "".join(ch if ch.isalnum() or ch in ("-", "_", ".") else "_" for ch in str(stem))
+    ext = extension if extension.startswith(".") else f".{extension}"
+    return f"{year or 'unknown'}-{index + 1:02d}-{safe}{ext}"
+
+
+def _existing_receipt_valid(path: Path, extension: str) -> bool:
+    if not path.exists():
+        return False
+    if extension.lower().lstrip(".") != "pdf":
+        return True
+    try:
+        with path.open("rb") as handle:
+            header = handle.read(64)
+    except OSError:
+        return False
+    return header.startswith(b"%PDF-") and b"\xef\xbf\xbd" not in header
+
+
+def fetch_and_write_payment_receipts(payment_history: dict, receipts_dir: Path, creds: dict) -> tuple[int, int, int]:
+    """
+    Download every receipt PDF referenced by PaymentHistoryDto items.
+
+    PaymentHistoryDto.ItemDto.action can be a URL action whose data.dynamicUrl is
+    a server-supplied request. In this account it POSTs to payments_history/receipts
+    and redirects to an icebox.lemonade.com PDF token.
+    """
+    receipts_dir.mkdir(parents=True, exist_ok=True)
+    written = skipped = failed = 0
+    for year, index, item in _iter_payment_history_items(payment_history):
+        action = item.get("action") or {}
+        data = action.get("data") if isinstance(action, dict) else {}
+        if not isinstance(data, dict):
+            continue
+        dynamic_url = data.get("dynamicUrl")
+        if not isinstance(dynamic_url, dict):
+            continue
+        extension = data.get("fileExtension") or "pdf"
+        filename = _receipt_filename(year, index, item, str(extension))
+        out = receipts_dir / filename
+        meta_out = out.with_suffix(out.suffix + ".json")
+        if out.exists():
+            if _existing_receipt_valid(out, str(extension)):
+                skipped += 1
+                if not meta_out.exists():
+                    meta_out.write_text(json.dumps(item, indent=2, sort_keys=True) + "\n")
+                continue
+            print(f"statements: receipt {filename} — refetching invalid existing file")
+        try:
+            content, final_url = _mobile_file_request(dynamic_url, creds)
+        except SystemExit as exc:
+            failed += 1
+            print(f"statements: receipt {filename} — error: {exc}")
+            continue
+        if str(extension).lower().lstrip(".") == "pdf" and not content.startswith(b"%PDF-"):
+            failed += 1
+            print(f"statements: receipt {filename} — error: response is not a PDF")
+            continue
+        out.write_bytes(content)
+        metadata = {"item": item, "finalUrl": final_url}
+        meta_out.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
+        written += 1
+    return written, skipped, failed
+
+
 # ---------------------------------------------------------------------------
 # Account data endpoints
 # ---------------------------------------------------------------------------
 
 _ACCOUNT_ENDPOINTS: list = [
+    ("account", "account"),
     ("users/user_settings", "user_settings"),
     ("account/privacy_settings", "privacy_settings"),
     ("dashboard/notifications", "notifications"),
@@ -539,16 +806,18 @@ def sync_trips(
 
 def sync_statements(creds: dict, output_dir: Path) -> None:
     """
-    Download billing details and write payment files.
+    Download billing details, payment history, and receipt PDFs.
 
-    Payment update logic:
-      <payment_id>.json doesn't exist                 → Write
-      exists, status is 'paid'                        → Skip (settled, immutable)
-      exists, status is 'pending' or 'upcoming'       → Overwrite
+    Payment-history flow:
+      GET account                                    → find openPaymentHistory
+      GET /payments_history with server params       → PaymentHistoryDto
+      POST payments_history/receipts per item        → 302 to PDF
 
-    billing_details.json is always overwritten (current state).
+    Current-state JSON files are overwritten. Receipt PDFs are treated as
+    immutable and skipped if already present.
     """
     statements_dir = output_dir / "statements"
+    receipts_dir = statements_dir / "receipts"
     statements_dir.mkdir(parents=True, exist_ok=True)
 
     details = fetch_billing_details(creds)
@@ -556,31 +825,25 @@ def sync_statements(creds: dict, output_dir: Path) -> None:
     out.write_text(json.dumps(details, indent=2, sort_keys=True) + "\n")
     print(f"statements: wrote {out}")
 
-    payments = (
-        details.get("payments")
-        or details.get("paymentHistory")
-        or details.get("payment_history")
-        or []
-    )
-    wrote = skipped = updated = 0
-    for payment in payments:
-        payment_id = payment.get("id") or payment.get("payment_id")
-        if not payment_id:
-            continue
-        status = (payment.get("status") or "").lower()
-        path = statements_dir / f"{payment_id}.json"
-        if path.exists():
-            if status == "paid":
-                skipped += 1
-                continue
-            updated += 1
-        else:
-            wrote += 1
-        path.write_text(json.dumps(payment, indent=2, sort_keys=True) + "\n")
+    account = fetch_account(creds)
+    account_out = statements_dir / "account.json"
+    account_out.write_text(json.dumps(account, indent=2, sort_keys=True) + "\n")
+    print(f"statements: wrote {account_out}")
 
+    payment_history_request = discover_payment_history_request(account)
+    request_out = statements_dir / "payment_history_request.json"
+    request_out.write_text(json.dumps(payment_history_request, indent=2, sort_keys=True) + "\n")
+
+    payment_history = fetch_payment_history(payment_history_request, creds)
+    history_out = statements_dir / "payment_history.json"
+    history_out.write_text(json.dumps(payment_history, indent=2, sort_keys=True) + "\n")
+    items = list(_iter_payment_history_items(payment_history))
+    print(f"statements: wrote {history_out} ({len(items)} payment history items)")
+
+    written, skipped, failed = fetch_and_write_payment_receipts(payment_history, receipts_dir, creds)
     print(
-        f"statements: {len(payments)} payments — "
-        f"{wrote} new, {updated} updated, {skipped} skipped"
+        "statements: receipts — "
+        f"{written} written, {skipped} skipped, {failed} failed"
     )
 
 
