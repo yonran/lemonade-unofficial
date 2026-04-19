@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 import sys
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -60,7 +60,7 @@ def cmd_login(args: argparse.Namespace) -> int:
         "lemonade_email": email,
         "lemonade_access_token": lemonade_token,
         "cmt_device_id": cmt_device_id,
-        "saved_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "saved_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     creds.setdefault("cmt_processing_sequence", 0)
     save_creds(creds)

@@ -6,7 +6,7 @@ import calendar
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 
 from lemonade._http import session, check
 from lemonade.auth import APP_VERSION_CODE
@@ -142,7 +142,7 @@ def fetch_page(page_route: str, creds: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 def _scan_actions_for_trips(
-    obj: object,
+    obj: Any,
     depth: int = 0,
     seen: Optional[set] = None,
 ) -> Optional[dict]:
