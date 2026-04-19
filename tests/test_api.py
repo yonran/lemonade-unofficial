@@ -21,7 +21,7 @@ class ApiTests(unittest.TestCase):
         with mock.patch.dict(api.os.environ, {"TZ": "America/Los_Angeles"}, clear=False):
             headers = api._lemonade_headers("tok")
         self.assertEqual(headers["platform"], "android")
-        self.assertEqual(headers["client-version"], "90070000")
+        self.assertEqual(headers["client-version"], "90300000")
         self.assertEqual(headers["timezone"], "America/Los_Angeles")
         self.assertEqual(headers["Authentication"], "tok")
         self.assertEqual(headers["Authorization"], "Bearer tok")
@@ -164,6 +164,72 @@ class ApiTests(unittest.TestCase):
                 "endDate": "2026-04-30T23:59:59Z",
             },
         )
+
+    def test_fetch_trip_route_appends_trip_id_and_preserves_params(self):
+        request = {
+            "method": "GET",
+            "path": "/trips/trip_route/",
+            "params": {"policyPublicId": "LCP"},
+            "serviceParams": {"name": "mobile-api"},
+        }
+        with mock.patch.object(api, "_mobile_request", return_value={"route": []}) as mobile_request:
+            api.fetch_trip_route(request, "trip-1", {})
+
+        mobile_request.assert_called_once_with(
+            "GET",
+            "/trips/trip_route/trip-1",
+            {"policyPublicId": "LCP"},
+            None,
+            {},
+            {"name": "mobile-api"},
+        )
+
+    def test_fetch_and_write_trip_routes_uses_month_trip_route_request(self):
+        data = {
+            "tripRouteRequest": {
+                "method": "GET",
+                "path": "/trips/trip_route/",
+                "params": {"policyPublicId": "LCP"},
+            },
+            "sections": [
+                {
+                    "trips": [
+                        {"id": "trip-a"},
+                        {"id": "trip-b"},
+                        {"id": "trip-a"},
+                    ]
+                }
+            ],
+        }
+
+        def fake_route(_request, trip_id, _creds):
+            return {"id": trip_id, "route": []}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(api, "fetch_trip_route", side_effect=fake_route), \
+                 redirect_stdout(StringIO()):
+                written, failed, skipped = api.fetch_and_write_trip_routes(
+                    data,
+                    Path(tmp),
+                    {},
+                )
+
+            self.assertEqual((written, failed, skipped), (2, 0, 0))
+            self.assertEqual(
+                json.loads((Path(tmp) / "trip-a.json").read_text()),
+                {"id": "trip-a", "route": []},
+            )
+            self.assertTrue((Path(tmp) / "trip-b.json").exists())
+
+    def test_fetch_and_write_trip_routes_skips_when_route_request_absent(self):
+        data = {"sections": [{"trips": [{"id": "trip-a"}]}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(api, "fetch_trip_route") as fetch_route, \
+                 redirect_stdout(StringIO()):
+                result = api.fetch_and_write_trip_routes(data, Path(tmp), {})
+        self.assertEqual(result, (0, 0, 1))
+        fetch_route.assert_not_called()
+        self.assertFalse((Path(tmp) / "trip-a.json").exists())
 
 
 if __name__ == "__main__":

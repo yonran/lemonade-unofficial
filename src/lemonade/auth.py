@@ -30,16 +30,18 @@ _CMT_TRIPS_KEYS = ("cmt_device_id", "cmt_session_id")
 LEMONADE_BASE = "https://api.lemonade.com/api/v1"
 CMT_BASE = "https://lemonade-prod.cmtelematics.com"
 
-APP_VERSION = "9.7.0"
-APP_VERSION_CODE = "90070000"
-SDK_VERSION = "cmt-sdk-v13.3.1-rc23926-6cc2d90"
+APP_VERSION = "9.30.0"
+APP_VERSION_CODE = "90300000"
+SDK_VERSION = "cmt-sdk-v14.1.4-rc29174-a092c0e"
 
-# Static CMT API key embedded in the Lemonade APK at build time.
+# Static CMT API key extracted from app data.
 # Source: com.cmtelematics.sdk.AppConfiguration (classes5.jar) reads
 # AndroidManifest meta-data key "com.cmtelematics.api_key"; there is no
 # runtime fallback (APIKEY_DEFAULT is empty). Extracted from
 # base.apk versionName=9.7.0 versionCode=90070000 (pulled 2026-04-14),
-# confirmed via cmt_sdk_persisted.xml key "api_key" on the same build.
+# confirmed via cmt_sdk_persisted.xml key "api_key" on both that build and the
+# live 9.30.0 app. In 9.30.0, AppConfiguration still reads the same manifest
+# meta-data key.
 CMT_API_KEY = "7d6f749deefe4247ae0b3925365684e6"
 
 

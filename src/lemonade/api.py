@@ -34,7 +34,8 @@ def _lemonade_headers(access_token: Optional[str] = None) -> dict:
     """
     Build Lemonade API request headers.
 
-    Source: com.lemonadeinc.remote.data.api.client.NetworkClient (classes6.jar).
+    Source: com.lemonadeinc.remote.data.api.client.NetworkClient
+    (9.30.0 smali_classes5).
     NetworkClient.j(boolean) builds the default header map;
     NetworkClient.i() adds auth headers;
     NetworkClient$buildRequest$3 applies them to the Ktor request builder.
@@ -336,12 +337,96 @@ def count_trips(data: dict) -> int:
     return sum(len(s.get("trips") or []) for s in sections if isinstance(s, dict))
 
 
+def _iter_trip_ids(data: dict) -> Iterable[str]:
+    """Yield trip IDs from a CarTripsDto response."""
+    sections = data.get("sections") or []
+    for section in sections:
+        if not isinstance(section, dict):
+            continue
+        trips = section.get("trips") or []
+        for trip in trips:
+            if not isinstance(trip, dict):
+                continue
+            trip_id = trip.get("id")
+            if isinstance(trip_id, str) and trip_id:
+                yield trip_id
+
+
+def _route_path(base_path: str, trip_id: str) -> str:
+    """
+    Mirror CarTripsRepositoryImpl.getTripRoute: request.path + tripId.
+
+    The observed 9.30.0 path ends with '/', but plain concatenation is the app
+    behavior, so do not normalize by adding or removing slashes here.
+    """
+    return f"{base_path}{trip_id}"
+
+
+def fetch_trip_route(trip_route_request: dict, trip_id: str, creds: dict) -> dict:
+    """
+    Fetch TripRouteDto for a trip using CarTripsDto.tripRouteRequest.
+
+    Source: CarTripsRepositoryImpl.getTripRoute copies the server-provided
+    Request with path = request.path + tripId, preserves params/serviceParams,
+    and decodes the response as com.lemoandeinc.model.cartrips.TripRouteDto.
+    """
+    method = (trip_route_request.get("method") or "GET").upper()
+    path = trip_route_request.get("path")
+    if not isinstance(path, str) or not path:
+        raise SystemExit("tripRouteRequest is missing path")
+    params = trip_route_request.get("params") or {}
+    if not isinstance(params, dict):
+        raise SystemExit("tripRouteRequest.params must be an object")
+    service_params = trip_route_request.get("serviceParams")
+    body = trip_route_request.get("body")
+    route_path = _route_path(path, trip_id)
+    if method == "GET":
+        return _mobile_request("GET", route_path, dict(params), None, creds, service_params)
+    request_body = body if isinstance(body, dict) else dict(params)
+    return _mobile_request(method, route_path, None, request_body, creds, service_params)
+
+
 def _write_trips_month(trips_dir: Path, year: int, month: int, data: dict) -> int:
     out = trips_dir / f"{_month_label(year, month)}.json"
     out.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
     trip_count = count_trips(data)
     print(f"trips: wrote {out} ({trip_count} trips)")
     return trip_count
+
+
+def _safe_trip_filename(trip_id: str) -> str:
+    return "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in trip_id)
+
+
+def fetch_and_write_trip_routes(data: dict, routes_dir: Path, creds: dict) -> tuple:
+    """
+    Fetch and write route JSON for every trip in a CarTripsDto response.
+
+    Returns (written, failed, skipped).
+    """
+    trip_route_request = data.get("tripRouteRequest")
+    trip_ids = list(dict.fromkeys(_iter_trip_ids(data)))
+    if not trip_ids:
+        return 0, 0, 0
+    if not isinstance(trip_route_request, dict):
+        print(f"trips: no tripRouteRequest in month response; skipped {len(trip_ids)} routes")
+        return 0, 0, len(trip_ids)
+
+    routes_dir.mkdir(parents=True, exist_ok=True)
+    written = failed = 0
+    for trip_id in trip_ids:
+        out = routes_dir / f"{_safe_trip_filename(trip_id)}.json"
+        try:
+            route = fetch_trip_route(trip_route_request, trip_id, creds)
+        except SystemExit as exc:
+            failed += 1
+            print(f"trips: route {trip_id} — error: {exc}")
+            continue
+        out.write_text(json.dumps(route, indent=2, sort_keys=True) + "\n")
+        written += 1
+    if written or failed:
+        print(f"trips: routes — {written} written, {failed} failed")
+    return written, failed, 0
 
 
 # ---------------------------------------------------------------------------
@@ -384,7 +469,8 @@ def sync_trips(
     stop_after_empty: Optional[int] = 12,
 ) -> None:
     """
-    Download CarTripsDto month files to <output_dir>/trips/<yyyy-mm>.json.
+    Download CarTripsDto month files to <output_dir>/trips/<yyyy-mm>.json and
+    TripRouteDto files to <output_dir>/trip-routes/<trip_id>.json.
 
     Overwrites on each run — the response is the current server view for the range.
 
@@ -392,11 +478,15 @@ def sync_trips(
     Sections → trips with id, details, stops, trailingDetail per trip.
     """
     trips_dir = output_dir / "trips"
+    routes_dir = output_dir / "trip-routes"
     trips_dir.mkdir(parents=True, exist_ok=True)
 
     car_trips = discover_trips_request(creds)
 
     total_trips = 0
+    total_routes = 0
+    failed_routes = 0
+    skipped_routes = 0
     months_fetched = 0
     non_empty_months = 0
     consecutive_empty = 0
@@ -419,8 +509,16 @@ def sync_trips(
     for year, month in month_source:
         data = fetch_trips_for_month(car_trips, year, month, creds)
         trip_count = _write_trips_month(trips_dir, year, month, data)
+        routes_written, routes_failed, routes_skipped = fetch_and_write_trip_routes(
+            data,
+            routes_dir,
+            creds,
+        )
         months_fetched += 1
         total_trips += trip_count
+        total_routes += routes_written
+        failed_routes += routes_failed
+        skipped_routes += routes_skipped
         if trip_count:
             non_empty_months += 1
             consecutive_empty = 0
@@ -433,7 +531,9 @@ def sync_trips(
     print(
         "trips: summary — "
         f"{months_fetched} months fetched, {non_empty_months} non-empty, "
-        f"{total_trips} trips, stop reason: {stop_reason}"
+        f"{total_trips} trips, {total_routes} routes written, "
+        f"{failed_routes} route failures, {skipped_routes} routes skipped, "
+        f"stop reason: {stop_reason}"
     )
 
 
