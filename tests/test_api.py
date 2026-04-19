@@ -221,6 +221,31 @@ class ApiTests(unittest.TestCase):
             )
             self.assertTrue((Path(tmp) / "trip-b.json").exists())
 
+    def test_fetch_and_write_trip_routes_skips_unchanged_route_file(self):
+        data = {
+            "tripRouteRequest": {
+                "method": "GET",
+                "path": "/trips/trip_route/",
+                "params": {"policyPublicId": "LCP"},
+            },
+            "sections": [{"trips": [{"id": "trip-a"}]}],
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            route_path = Path(tmp) / "trip-a.json"
+            route_path.write_text(json.dumps({"route": []}, indent=2, sort_keys=True) + "\n")
+            before = route_path.stat().st_mtime_ns
+            with mock.patch.object(api, "fetch_trip_route", return_value={"route": []}), \
+                 redirect_stdout(StringIO()):
+                written, failed, skipped = api.fetch_and_write_trip_routes(
+                    data,
+                    Path(tmp),
+                    {},
+                )
+
+            self.assertEqual((written, failed, skipped), (0, 0, 1))
+            self.assertEqual(route_path.stat().st_mtime_ns, before)
+
     def test_fetch_and_write_trip_routes_skips_when_route_request_absent(self):
         data = {"sections": [{"trips": [{"id": "trip-a"}]}]}
         with tempfile.TemporaryDirectory() as tmp:

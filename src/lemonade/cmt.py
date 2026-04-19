@@ -10,6 +10,7 @@ from typing import Optional
 
 from lemonade._http import session, check
 from lemonade.auth import CMT_API_KEY, CMT_BASE, APP_VERSION, SDK_VERSION, refresh_cmt_session, save_creds
+from lemonade.storage import write_current_json_with_snapshot, write_json_if_changed
 
 
 # ---------------------------------------------------------------------------
@@ -111,7 +112,12 @@ def get_aws_tokens(creds: dict) -> dict:
 
 
 def _write_json(path: Path, data: dict) -> None:
-    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+    write_json_if_changed(path, data)
+
+
+def _write_current_json(path: Path, data: dict) -> bool:
+    changed, _snapshot = write_current_json_with_snapshot(path, data)
+    return changed
 
 
 # ---------------------------------------------------------------------------
@@ -341,7 +347,7 @@ def sync_cmt_trips(creds: dict, output_dir: Path) -> None:
     Fetch the CMT endpoints used by the Android app and incrementally sync
     drive list entries plus any available S3 detail objects.
 
-    Raw CMT endpoint outputs:
+    Raw CMT endpoint outputs, with content-addressed snapshots under cmt/_snapshots:
       cmt/profile.json       → /mobile/v3/get_profile
       cmt/user_summary.json  → /mobile/v3/get_user_summary
       cmt/drive_list.json    → /mobile/v3/get_drive_list?processing_sequence=N
@@ -369,9 +375,9 @@ def sync_cmt_trips(creds: dict, output_dir: Path) -> None:
     processing_sequence = creds.get("cmt_processing_sequence", 0)
     result = get_drive_list(creds, processing_sequence)
 
-    _write_json(cmt_dir / "profile.json", profile)
-    _write_json(cmt_dir / "user_summary.json", user_summary)
-    _write_json(cmt_dir / "drive_list.json", result)
+    _write_current_json(cmt_dir / "profile.json", profile)
+    _write_current_json(cmt_dir / "user_summary.json", user_summary)
+    _write_current_json(cmt_dir / "drive_list.json", result)
 
     creds_changed = False
     profile_short_user_id = profile.get("short_user_id") or profile.get("shortUserId")

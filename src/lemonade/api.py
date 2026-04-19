@@ -13,6 +13,7 @@ from urllib.request import Request, urlopen
 
 from lemonade._http import session, check
 from lemonade.auth import APP_VERSION_CODE
+from lemonade.storage import write_current_json_with_snapshot, write_json_if_changed
 
 LEMONADE_MOBILE_BASE = "https://lime.lemonade.com/public/api/v1"
 LEMONADE_MONOLITH_BASE = "https://api.lemonade.com/api/v1"
@@ -462,9 +463,10 @@ def fetch_trip_route(trip_route_request: dict, trip_id: str, creds: dict) -> dic
 
 def _write_trips_month(trips_dir: Path, year: int, month: int, data: dict) -> int:
     out = trips_dir / f"{_month_label(year, month)}.json"
-    out.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+    changed = write_json_if_changed(out, data)
     trip_count = count_trips(data)
-    print(f"trips: wrote {out} ({trip_count} trips)")
+    action = "wrote" if changed else "unchanged"
+    print(f"trips: {action} {out} ({trip_count} trips)")
     return trip_count
 
 
@@ -487,7 +489,7 @@ def fetch_and_write_trip_routes(data: dict, routes_dir: Path, creds: dict) -> tu
         return 0, 0, len(trip_ids)
 
     routes_dir.mkdir(parents=True, exist_ok=True)
-    written = failed = 0
+    written = failed = skipped = 0
     for trip_id in trip_ids:
         out = routes_dir / f"{_safe_trip_filename(trip_id)}.json"
         try:
@@ -496,11 +498,13 @@ def fetch_and_write_trip_routes(data: dict, routes_dir: Path, creds: dict) -> tu
             failed += 1
             print(f"trips: route {trip_id} — error: {exc}")
             continue
-        out.write_text(json.dumps(route, indent=2, sort_keys=True) + "\n")
-        written += 1
+        if write_json_if_changed(out, route):
+            written += 1
+        else:
+            skipped += 1
     if written or failed:
         print(f"trips: routes — {written} written, {failed} failed")
-    return written, failed, 0
+    return written, failed, skipped
 
 
 # ---------------------------------------------------------------------------
@@ -739,7 +743,9 @@ def sync_trips(
     Download CarTripsDto month files to <output_dir>/trips/<yyyy-mm>.json and
     TripRouteDto files to <output_dir>/trip-routes/<trip_id>.json.
 
-    Overwrites on each run — the response is the current server view for the range.
+    Month and route files are only rewritten when content changes. Route
+    endpoints are still fetched for every visible trip so the CLI does not
+    assume route geometry is unchanged just because the month response matched.
 
     Source: apktool-9.30.0/smali_classes3/com/lemoandeinc/model/cartrips/CarTripsDto.smali.
     Sections → trips with id, details, stops, trailingDetail per trip.
@@ -813,7 +819,8 @@ def sync_statements(creds: dict, output_dir: Path) -> None:
       GET /payments_history with server params       → PaymentHistoryDto
       POST payments_history/receipts per item        → 302 to PDF
 
-    Current-state JSON files are overwritten. Receipt PDFs are treated as
+    Current-state JSON files are written to stable paths and also preserved as
+    content-addressed snapshots when they change. Receipt PDFs are treated as
     immutable and skipped if already present.
     """
     statements_dir = output_dir / "statements"
@@ -822,23 +829,23 @@ def sync_statements(creds: dict, output_dir: Path) -> None:
 
     details = fetch_billing_details(creds)
     out = statements_dir / "billing_details.json"
-    out.write_text(json.dumps(details, indent=2, sort_keys=True) + "\n")
-    print(f"statements: wrote {out}")
+    changed, _snapshot = write_current_json_with_snapshot(out, details)
+    print(f"statements: {'wrote' if changed else 'unchanged'} {out}")
 
     account = fetch_account(creds)
     account_out = statements_dir / "account.json"
-    account_out.write_text(json.dumps(account, indent=2, sort_keys=True) + "\n")
-    print(f"statements: wrote {account_out}")
+    changed, _snapshot = write_current_json_with_snapshot(account_out, account)
+    print(f"statements: {'wrote' if changed else 'unchanged'} {account_out}")
 
     payment_history_request = discover_payment_history_request(account)
     request_out = statements_dir / "payment_history_request.json"
-    request_out.write_text(json.dumps(payment_history_request, indent=2, sort_keys=True) + "\n")
+    write_current_json_with_snapshot(request_out, payment_history_request)
 
     payment_history = fetch_payment_history(payment_history_request, creds)
     history_out = statements_dir / "payment_history.json"
-    history_out.write_text(json.dumps(payment_history, indent=2, sort_keys=True) + "\n")
+    changed, _snapshot = write_current_json_with_snapshot(history_out, payment_history)
     items = list(_iter_payment_history_items(payment_history))
-    print(f"statements: wrote {history_out} ({len(items)} payment history items)")
+    print(f"statements: {'wrote' if changed else 'unchanged'} {history_out} ({len(items)} payment history items)")
 
     written, skipped, failed = fetch_and_write_payment_receipts(payment_history, receipts_dir, creds)
     print(
@@ -851,7 +858,8 @@ def sync_account(creds: dict, output_dir: Path) -> None:
     """
     Download all personal account data endpoints.
 
-    All are current-state — overwritten each run.
+    Stable current-state files are kept under account/, and each distinct
+    response is also preserved under account/_snapshots/.
 
     Endpoints confirmed by searching the APK's dex files for endpoint strings
     with `rg -a 'billing/details|user_settings|privacy_settings|...' dex/`.
@@ -867,5 +875,5 @@ def sync_account(creds: dict, output_dir: Path) -> None:
             print(f"account: {slug} — error: {exc}")
             continue
         out = account_dir / f"{slug}.json"
-        out.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
-        print(f"account: wrote {out}")
+        changed, _snapshot = write_current_json_with_snapshot(out, data)
+        print(f"account: {'wrote' if changed else 'unchanged'} {out}")

@@ -109,6 +109,34 @@ class CmtTests(unittest.TestCase):
                 json.loads((root / "trips" / "drive-a.json").read_text()),
                 {"drive_id": "drive-a", "hide": False},
             )
+            self.assertEqual(
+                len(list((root / "cmt" / "_snapshots" / "profile").glob("*.json"))),
+                1,
+            )
+
+    def test_sync_preserves_changed_raw_endpoint_snapshots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def run_with_profile(profile):
+                with mock.patch.object(cmt, "refresh_cmt_session", side_effect=SystemExit("nope")), \
+                     mock.patch.object(cmt, "get_profile", return_value=profile), \
+                     mock.patch.object(cmt, "get_user_summary", return_value={"total_trips": 0}), \
+                     mock.patch.object(cmt, "get_drive_list", return_value={"processing_sequence": 0, "drives": []}), \
+                     mock.patch.object(cmt, "save_creds"), \
+                     mock.patch.object(cmt, "_download_available_s3_details", return_value=0), \
+                     redirect_stdout(StringIO()):
+                    cmt.sync_cmt_trips({"cmt_processing_sequence": 0}, root)
+
+            run_with_profile({"short_user_id": 123})
+            run_with_profile({"short_user_id": 456})
+
+            snapshots = sorted((root / "cmt" / "_snapshots" / "profile").glob("*.json"))
+            self.assertEqual(len(snapshots), 2)
+            self.assertEqual(
+                json.loads((root / "cmt" / "profile.json").read_text()),
+                {"short_user_id": 456},
+            )
 
 
 if __name__ == "__main__":

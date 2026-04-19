@@ -244,6 +244,13 @@ The response is raw `CarTripsDto` and is written to:
 <output>/trips/YYYY-MM.json
 ```
 
+Live checks on 2026-04-19 showed that Lemonade's `/trips/<policy>` and
+`/trips/trip_route/<trip_id>` responses do not include `ETag`, `Last-Modified`,
+`Cache-Control`, or `Expires` headers; only dynamic Cloudflare response headers
+were present. The CLI therefore cannot use server-side conditional requests for
+this API. It still compares local JSON before writing, so unchanged month files
+are left untouched.
+
 The response contains `sections[].trips[]` with trip IDs and app-visible fields
 such as details, stops, time/duration labels, and trailing detail. The response
 also contains root-level fields used by the route/details view, including:
@@ -304,6 +311,11 @@ Output:
 ```text
 <output>/trip-routes/<trip_id>.json
 ```
+
+Route files are also written only when their JSON changes. If a month response
+is unchanged, the CLI still checks each route endpoint rather than assuming
+route geometry stayed the same. This avoids local file churn while preserving
+fresh-fetch behavior.
 
 Disassembly evidence:
 
@@ -421,12 +433,20 @@ The CLI writes:
 <output>/cmt/profile.json
 <output>/cmt/user_summary.json
 <output>/cmt/drive_list.json
+<output>/cmt/_snapshots/profile/<sha256>.json
+<output>/cmt/_snapshots/user_summary/<sha256>.json
+<output>/cmt/_snapshots/drive_list/<sha256>.json
 <output>/trips/<drive_id>.json
 ```
 
 `get_drive_list` is sparse low-level telematics data. It returned drive IDs,
 processing sequences, user IDs, and hide flags, but not the app-visible Trips
 cards or Lemonade route geometry.
+
+The three raw CMT endpoint files are current-state convenience copies. The CLI
+preserves every distinct response under `_snapshots/` before replacing the
+current file, because profile, summary, and incremental drive-list responses can
+change over time.
 
 Disassembly/cache evidence:
 
@@ -492,6 +512,13 @@ The CLI writes these as raw JSON under:
 <output>/statements/
 <output>/account/
 ```
+
+Current-state JSON files keep stable names for easy inspection. Distinct
+versions are also stored under `_snapshots/<endpoint>/<sha256>.json`, and an
+existing current file is snapshotted before being replaced. This applies to
+`account/*.json`, `statements/billing_details.json`,
+`statements/account.json`, `statements/payment_history_request.json`, and
+`statements/payment_history.json`.
 
 The payment-history entrypoint is not `billing/details`. In Lemonade Android
 9.30.0 the app fetches `GET /account`; the account response contains a "Payments
@@ -576,9 +603,53 @@ The CLI therefore writes:
 <output>/statements/account.json
 <output>/statements/payment_history_request.json
 <output>/statements/payment_history.json
+<output>/statements/_snapshots/<endpoint>/<sha256>.json
 <output>/statements/receipts/*.pdf
 <output>/statements/receipts/*.pdf.json
 ```
+
+## Policy Documents Surface
+
+Past payment statements were not found in account/billing responses. A separate
+policy-document surface does exist in the app and should be treated separately
+from `lemonade statements`.
+
+Observed dashboard/page flow:
+
+1. `GET /dashboard`, then `GET /car/page`.
+2. The car page includes `policiesData.policies[].action` with
+   `type: "view_policy"` and data `{ "policyId": "...", "product": "car" }`.
+3. The legacy policy repository fetches `GET policies/%s` and decodes
+   `com.lemoandeinc.model.underwriting.common.Policy`.
+4. `Policy` can contain `additional_actions` and `additionalActionsData`; each
+   menu action wraps a generic `Action`.
+5. Policy menu clicks pass that generic `Action` through the same action
+   dispatcher used elsewhere, so document downloads are expected to appear as
+   URL/dynamic URL actions in the policy response.
+
+Evidence:
+
+```text
+../_work/lemonade/okhttp_probe/page-car-page.json
+apktool-9.30.0/smali_classes5/hahaha/YJ1.smali:374
+apktool-9.30.0/smali_classes5/com/lemoandeinc/model/underwriting/common/Policy.smali:88
+apktool-9.30.0/smali_classes5/com/lemoandeinc/model/underwriting/common/PolicyMenuAction.smali:138
+apktool-9.30.0/smali_classes5/com/lemonadeinc/lemonade/ui/product/common/policy/BasePolicyActivity.smali:212
+apktool-9.30.0/smali_classes5/com/lemonadeinc/lemonade/ui/product/common/policy/BasePolicyViewModel.smali:1175
+```
+
+Other product-specific PDF evidence exists but does not prove a car policy
+document endpoint by itself:
+
+```text
+apktool-9.30.0/smali_classes5/com/lemoandeinc/model/home/HomePageActionType.smali:140
+apktool-9.30.0/smali_classes5/com/lemoandeinc/model/underwriting/homeowner/PolicyPage.smali:280
+apktool-9.30.0/smali_classes3/com/lemoandeinc/model/common/Action$Type.smali:177
+apktool-9.30.0/smali_classes3/com/lemoandeinc/model/common/Metadata$LegacyRentersGetPdf.smali:88
+```
+
+This is the next likely place to implement policy declarations or insurance ID
+PDF export. It is not evidence of historical monthly billing statements.
 
 ## Credential Storage
 

@@ -118,6 +118,11 @@ The month file is the raw `CarTripsDto` response. The route files are raw
 tripRouteRequest.path + trip.id
 ```
 
+Lemonade does not return `ETag` or `Last-Modified` validators for the trips or
+trip-route endpoints. The CLI still avoids local churn: unchanged month/route
+JSON is not rewritten. Route endpoints are still checked on each run so the
+output remains a fresh fetch rather than a cache-only replay.
+
 ## CMT Diagnostics
 
 CMT (Cambridge Mobile Telematics) stores raw telematics data independently of
@@ -135,9 +140,14 @@ Outputs:
 <output>/cmt/profile.json
 <output>/cmt/user_summary.json
 <output>/cmt/drive_list.json
+<output>/cmt/_snapshots/<endpoint>/<sha256>.json
 <output>/trips/<drive_id>.json
 <output>/trips/<drive_id>.gz        # only if listed by the allowed CMT S3 prefix
 ```
+
+The `cmt/*.json` files are current-state convenience copies. Distinct versions
+are preserved under `cmt/_snapshots/` so a later run does not discard older raw
+endpoint responses.
 
 ## Billing And Account Data
 
@@ -153,6 +163,10 @@ History request, downloads `payment_history.json`, and saves each available
 receipt PDF under `statements/receipts/`. Receipt downloads follow the app's
 redirect to Icebox, but the final PDF is read as raw bytes so binary PDF data is
 not text-decoded on the way to disk.
+
+`account/*.json` and the current-state `statements/*.json` files keep their
+stable filenames for easy inspection. Every distinct version is also copied to
+`_snapshots/<endpoint>/<sha256>.json` before the current file is updated.
 
 ## Development
 
