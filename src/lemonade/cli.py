@@ -16,11 +16,13 @@ def _generate_device_id() -> str:
     """
     Generate a fresh CMT device ID for this CLI installation.
 
-    Source: com.cmtelematics.mobilesdk.core.internal.appinfo.AppInfoManagerImpl
-    (classes5.jar) — AppInfoManagerImpl$generateDeviceId coroutine writes a new
-    UUID string into the Room `device_id` table on first run.  The format is a
-    random UUID in uppercase: e.g. F2C97EA9-2281-BE66-2EC8-43BF81CA1536
-    (confirmed from clog `device_id` field and DeviceIdDataStoreImpl.kt).
+    Source: com.cmtelematics.mobilesdk.core.internal.appinfo.AppInfoManagerImpl.
+    The class is obfuscated to `a` in the apktool smali output under
+    apktool-9.30.0/smali_classes3/com/cmtelematics/mobilesdk/core/internal/appinfo/;
+    the original class name is preserved in the Kotlin metadata annotation
+    embedded in the dex bytecode, readable via `javap -verbose` after converting
+    with dex2jar. The coroutine writes a random UUID into the Room `device_id`
+    table on first run; format is uppercase, e.g. F2C97EA9-2281-BE66-2EC8-43BF81CA1536.
     The device ID is never registered with the server; it is sent as the
     X-Cmt-Deviceid header to identify the SDK instance.
     """

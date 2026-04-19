@@ -13,12 +13,27 @@ versionCode: 90300000
 CMT SDK: cmt-sdk-v14.1.4-rc29174-a092c0e
 ```
 
+Evidence citations throughout this document reference files under an
+`apktool-9.30.0/` directory produced by disassembling the APK with
+[apktool](https://apktool.org/). The APK lives under `/data/app/` which
+requires root to read; a rooted device with `su` access is needed to pull it:
+
+```sh
+adb shell pm path com.lemonadeinc.lemonade   # find on-device APK path
+adb shell su -c 'cp /data/app/.../base.apk /sdcard/lemonade-9.30.0.apk'
+adb pull /sdcard/lemonade-9.30.0.apk
+apktool d lemonade-9.30.0.apk -o apktool-9.30.0/
+```
+
+`smali_classes*/` subdirs contain the disassembled Dalvik bytecode; `res/`
+contains decoded resources. This directory is not included in this repository.
+
 Local evidence:
 
 ```text
-_work/lemonade/new-apk-20260418/apktool/apktool.yml:12
-_work/lemonade/new-apk-20260418/apktool/apktool.yml:13
-_work/lemonade/new-apk-20260418/apktool/res/values/strings.xml:1538
+apktool-9.30.0/apktool.yml:12
+apktool-9.30.0/apktool.yml:13
+apktool-9.30.0/res/values/strings.xml:1538
 ```
 
 ## Base URLs
@@ -53,7 +68,7 @@ with a space after `Bearer`.
 Local evidence:
 
 ```text
-_work/lemonade/new-apk-20260418/apktool/smali_classes5/com/lemonadeinc/remote/data/api/client/NetworkClient.smali:1499
+apktool-9.30.0/smali_classes5/com/lemonadeinc/remote/data/api/client/NetworkClient.smali:1499
 ```
 
 Headers sent by `lemonade.api._lemonade_headers()`:
@@ -240,9 +255,9 @@ also contains root-level fields used by the route/details view, including:
 Local model evidence:
 
 ```text
-_work/lemonade/new-apk-20260418/apktool/smali_classes3/com/lemoandeinc/model/cartrips/CarTripsDto.smali:98
-_work/lemonade/new-apk-20260418/apktool/smali_classes3/com/lemoandeinc/model/cartrips/CarTripsDto.smali:125
-_work/lemonade/new-apk-20260418/apktool/smali_classes3/com/lemoandeinc/model/cartrips/CarTripsDto.smali:136
+apktool-9.30.0/smali_classes3/com/lemoandeinc/model/cartrips/CarTripsDto.smali:98
+apktool-9.30.0/smali_classes3/com/lemoandeinc/model/cartrips/CarTripsDto.smali:125
+apktool-9.30.0/smali_classes3/com/lemoandeinc/model/cartrips/CarTripsDto.smali:136
 ```
 
 ## Trip Route Fetch
@@ -291,11 +306,11 @@ Output:
 Disassembly evidence:
 
 ```text
-_work/lemonade/new-apk-20260418/apktool/smali_classes5/com/lemonade/carTrips/presentation/CarTripsViewModel.smali:963
-_work/lemonade/new-apk-20260418/apktool/smali_classes5/com/lemonade/carTrips/presentation/CarTripsViewModel$onTripViewed$1$1.smali:383
-_work/lemonade/new-apk-20260418/apktool/smali_classes5/com/lemonade/carTrips/data/repository/CarTripsRepositoryImpl.smali:115
-_work/lemonade/new-apk-20260418/apktool/smali_classes3/com/lemoandeinc/model/cartrips/TripRouteDto.smali:1
-_work/lemonade/new-apk-20260418/apktool/smali_classes5/com/lemonade/carTrips/data/mapper/TripRouteRemoteMapper$mapTo$2.smali:260
+apktool-9.30.0/smali_classes5/com/lemonade/carTrips/presentation/CarTripsViewModel.smali:963
+apktool-9.30.0/smali_classes5/com/lemonade/carTrips/presentation/CarTripsViewModel$onTripViewed$1$1.smali:383
+apktool-9.30.0/smali_classes5/com/lemonade/carTrips/data/repository/CarTripsRepositoryImpl.smali:115
+apktool-9.30.0/smali_classes3/com/lemoandeinc/model/cartrips/TripRouteDto.smali:1
+apktool-9.30.0/smali_classes5/com/lemonade/carTrips/data/mapper/TripRouteRemoteMapper$mapTo$2.smali:260
 ```
 
 `TripRouteRemoteMapper` maps `TripRouteDto.route[].location.lat/lng` to route
@@ -316,7 +331,7 @@ CMT requests use:
 Local evidence:
 
 ```text
-_work/lemonade/new-apk-20260418/apktool/smali_classes3/com/cmtelematics/sdk/PassThruRequester$CmtRequestBuilder.smali:698
+apktool-9.30.0/smali_classes3/com/cmtelematics/sdk/PassThruRequester$CmtRequestBuilder.smali:698
 ```
 
 The live 9.30 device's `cmt_sdk_persisted.xml` had:
@@ -418,9 +433,19 @@ com.cmtelematics.sdk.FetchNewResultsWorker$GetDriveListTask
 com.cmtelematics.sdk.GetDriveListTask
 com.cmtelematics.sdk.internal.profile.ProfileManagerImpl.getProfile(...)
 com.cmtelematics.sdk.TripManager.onTripsChanged(...)
-_work/lemonade/fresh-after-cache-clear/app_okhttp_cache/
-_work/lemonade/fresh-after-cache-clear/app_react_okhttp_cache/
 ```
+
+Cache evidence was obtained by clearing the app cache on the device, logging
+in, opening the Trips screen, then pulling the app data with root ADB:
+
+```sh
+adb shell su -c 'tar -cf /sdcard/lemonade-cache.tar -C /data/user/0/com.lemonadeinc.lemonade app_okhttp_cache app_react_okhttp_cache'
+adb pull /sdcard/lemonade-cache.tar
+tar -xf lemonade-cache.tar
+```
+
+The `app_okhttp_cache/` entries confirmed CMT `get_drive_list` requests;
+`app_react_okhttp_cache/` entries confirmed `get_profile` and `get_user_summary`.
 
 ## CMT S3 Details
 

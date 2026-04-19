@@ -34,8 +34,7 @@ def _lemonade_headers(access_token: Optional[str] = None) -> dict:
     """
     Build Lemonade API request headers.
 
-    Source: com.lemonadeinc.remote.data.api.client.NetworkClient
-    (9.30.0 smali_classes5).
+    Source: apktool-9.30.0/smali_classes5/com/lemonadeinc/remote/data/api/client/NetworkClient.smali.
     NetworkClient.j(boolean) builds the default header map;
     NetworkClient.i() adds auth headers;
     NetworkClient$buildRequest$3 applies them to the Ktor request builder.
@@ -437,8 +436,9 @@ def fetch_billing_details(creds: dict) -> dict:
     """
     GET /public/api/v1/billing/details
 
-    Confirmed from DEX string extraction (classes4.dex) and
-    _work/lemonade/billing_details.json (UI-scraped sample).
+    Confirmed from DEX string extraction (classes4.dex) and a live fetch
+    cross-checked against the Billing details screen in the app account menu,
+    dumped with `adb exec-out uiautomator dump /dev/tty`.
     """
     return _mobile_request("GET", "billing/details", None, None, creds)
 
@@ -474,7 +474,7 @@ def sync_trips(
 
     Overwrites on each run — the response is the current server view for the range.
 
-    Source: CarTripsDto model — com.lemoandeinc.model.cartrips.CarTripsDto (classes6.jar).
+    Source: apktool-9.30.0/smali_classes3/com/lemoandeinc/model/cartrips/CarTripsDto.smali.
     Sections → trips with id, details, stops, trailingDetail per trip.
     """
     trips_dir = output_dir / "trips"
@@ -590,7 +590,8 @@ def sync_account(creds: dict, output_dir: Path) -> None:
 
     All are current-state — overwritten each run.
 
-    Endpoints confirmed from DEX string extraction of classes4.dex.
+    Endpoints confirmed by searching the APK's dex files for endpoint strings
+    with `rg -a 'billing/details|user_settings|privacy_settings|...' dex/`.
     Base URL: https://lime.lemonade.com/public/api/v1/ (mobile API).
     """
     account_dir = output_dir / "account"

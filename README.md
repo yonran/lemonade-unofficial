@@ -1,49 +1,73 @@
 # lemonade-insurance-cli
 
-Unofficial desktop export CLI for Lemonade Insurance account data recovered from
-the Android app API behavior. It can log in with Lemonade OTP, export the
-Android Trips screen data, fetch per-trip route geometry, and download several
-billing/account endpoints.
+Unofficial desktop export CLI for [Lemonade Insurance](https://www.lemonade.com/)
+account data, reverse-engineered from Android app API behavior.
+
+Lemonade's car insurance product tracks driving behavior through two systems:
+
+- **Lemonade mobile API** — the primary app backend. It serves the Trips screen
+  (the list of recorded drives with scores and route maps) and all billing and
+  account data.
+- **CMT (Cambridge Mobile Telematics)** — a third-party telematics platform that
+  Lemonade uses under the hood for raw driving data collection. CMT has its own
+  authentication and exposes lower-level sensor data that is not shown in the
+  Lemonade app UI.
+
+This CLI can authenticate with both systems, export the Trips screen data with
+per-trip route geometry, fetch CMT diagnostic data, and download billing and
+account endpoints.
 
 This is not a Lemonade-supported client. Treat exported data as private account
 data and keep output directories out of source control.
 
 ## Install
 
+Run without installing:
+
 ```sh
-python3 -m venv .venv
-.venv/bin/pip install -e .
+uvx --from git+https://github.com/yonran/lemonade-insurance-cli lemonade --help
 ```
 
-The console script is:
+Or install permanently to get `lemonade` on your PATH:
 
 ```sh
-.venv/bin/lemonade --help
+uv tool install git+https://github.com/yonran/lemonade-insurance-cli
+lemonade --help
+```
+
+The examples below use `lemonade` for brevity; substitute
+`uvx --from git+https://github.com/yonran/lemonade-insurance-cli lemonade`
+if you prefer not to install.
+
+For development (editable install after cloning):
+
+```sh
+uv tool install -e .
 ```
 
 ## Login
 
-Lemonade login uses the same OTP flow as the Android app:
+Lemonade login uses the same OTP (one-time password) flow as the Android app:
 
 ```sh
-.venv/bin/lemonade login --email you@example.com
+lemonade login --email you@example.com
 ```
 
-By default the command also attempts CMT login. CMT login may fail with
-`ACCOUNT_NOT_FOUND` for this account state; that does not block Lemonade Trips
-exports because the visible Trips UI is fetched from Lemonade mobile API
-requests, not from CMT `get_drive_list`.
+By default the command also attempts CMT login using credentials derived from
+your Lemonade account. CMT login may fail with `ACCOUNT_NOT_FOUND` on some
+accounts; this does not prevent Trips exports, because the Trips screen data
+comes from the Lemonade mobile API, not from CMT.
 
-To store only the Lemonade token:
+To skip CMT login and store only the Lemonade token:
 
 ```sh
-.venv/bin/lemonade login --email you@example.com --skip-cmt
+lemonade login --email you@example.com --skip-cmt
 ```
 
 Check whether stored credentials are readable:
 
 ```sh
-.venv/bin/lemonade auth-status
+lemonade auth-status
 ```
 
 Secrets are stored in the OS keychain. Non-secret preferences are stored in the
@@ -55,22 +79,23 @@ platform config directory, for example on macOS:
 
 ## Trips
 
-Fetch the current Android Trips screen data and route geometry:
+Fetch the Trips screen data (the list of recorded drives with scores and route
+geometry) from the Lemonade mobile API:
 
 ```sh
-.venv/bin/lemonade trips --output-dir ~/lemonade-data
+lemonade trips --output-dir ~/lemonade-data
 ```
 
 Fetch a single month:
 
 ```sh
-.venv/bin/lemonade trips --month 2026-04 --output-dir ~/lemonade-data
+lemonade trips --month 2026-04 --output-dir ~/lemonade-data
 ```
 
 Fetch an inclusive range:
 
 ```sh
-.venv/bin/lemonade trips --from 2026-01 --to 2026-04 --output-dir ~/lemonade-data
+lemonade trips --from 2026-01 --to 2026-04 --output-dir ~/lemonade-data
 ```
 
 Outputs:
@@ -89,12 +114,13 @@ tripRouteRequest.path + trip.id
 
 ## CMT Diagnostics
 
-CMT data is separate from the Lemonade Trips UI. It can be useful for checking
-low-level telematics state, but it does not contain the visible trip cards or
-the current route-map API response.
+CMT (Cambridge Mobile Telematics) stores raw telematics data independently of
+Lemonade. This command exports your CMT profile, drive list, and any raw sensor
+data files available via the CMT S3 prefix. It does not contain the Lemonade
+trip cards or route maps shown in the app UI.
 
 ```sh
-.venv/bin/lemonade cmt-trips --output-dir ~/lemonade-data
+lemonade cmt-trips --output-dir ~/lemonade-data
 ```
 
 Outputs:
@@ -110,8 +136,8 @@ Outputs:
 ## Billing And Account Data
 
 ```sh
-.venv/bin/lemonade statements --output-dir ~/lemonade-data
-.venv/bin/lemonade account --output-dir ~/lemonade-data
+lemonade statements --output-dir ~/lemonade-data
+lemonade account --output-dir ~/lemonade-data
 ```
 
 These use Lemonade mobile API headers and write raw JSON files under
@@ -122,7 +148,7 @@ These use Lemonade mobile API headers and write raw JSON files under
 Run tests with:
 
 ```sh
-.venv/bin/python -m unittest discover
+python -m unittest discover
 ```
 
 `pytest` is not required by the current test suite.

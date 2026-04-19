@@ -35,8 +35,8 @@ APP_VERSION_CODE = "90300000"
 SDK_VERSION = "cmt-sdk-v14.1.4-rc29174-a092c0e"
 
 # Static CMT API key extracted from app data.
-# Source: com.cmtelematics.sdk.AppConfiguration (classes5.jar) reads
-# AndroidManifest meta-data key "com.cmtelematics.api_key"; there is no
+# Source: apktool-9.30.0/smali_classes3/com/cmtelematics/sdk/AppConfiguration.smali
+# reads AndroidManifest meta-data key "com.cmtelematics.api_key"; there is no
 # runtime fallback (APIKEY_DEFAULT is empty). Extracted from
 # base.apk versionName=9.7.0 versionCode=90070000 (pulled 2026-04-14),
 # confirmed via cmt_sdk_persisted.xml key "api_key" on both that build and the
@@ -200,7 +200,7 @@ def lemonade_presign(email: str, channel: str = "email") -> str:
     """
     POST /api/v1/users/presign — initiate Lemonade OTP.
 
-    Source: com.lemoandeinc.model.request.auth.PresignOtpRequest (classes6.jar).
+    Source: apktool-9.30.0/smali_classes5/com/lemoandeinc/model/request/auth/PresignOtpRequest.smali.
     Fields: email → "email", channel → "preferred_channel"
     (OtpChannel enum: EMAIL→"email", SMS→"sms").
 
@@ -217,7 +217,7 @@ def lemonade_sign_in_otp(session_id: str, email: str, otp_code: str) -> str:
     """
     POST /api/v1/users/sign_in_otp — complete Lemonade OTP login.
 
-    Source: com.lemoandeinc.model.request.auth.SignInOtpRequest (classes6.jar).
+    Source: apktool-9.30.0/smali_classes5/com/lemoandeinc/model/request/auth/SignInOtpRequest.smali.
     Fields: sessionId→"session_id", email→"email", otpCode→"otp_code", params→"context".
     Response model: com.lemoandeinc.model.user.UserModel; field access_token saved as
     lemonade_access_token.
@@ -246,7 +246,7 @@ def lemonade_sign_in_otp(session_id: str, email: str, otp_code: str) -> str:
 def _cmt_headers_no_session(cmt_device_id: str) -> dict:
     """CMT headers for pre-session requests (no X-Cmt-Session-id).
 
-    Source: com.cmtelematics.sdk.PassThruRequester$CmtRequestBuilder (classes5.jar).
+    Source: apktool-9.30.0/smali_classes3/com/cmtelematics/sdk/PassThruRequester$CmtRequestBuilder.smali.
     """
     return {
         "X-Cmt-Api-Key": CMT_API_KEY,
@@ -268,8 +268,8 @@ def cmt_login_step1(email: str, cmt_device_id: str) -> None:
     """
     POST /mobile/v3/login_step1 — initiate CMT OTP.
 
-    Source: com.cmtelematics.mobilesdk.core.internal.auth.service.model.LoginStep1Request
-    (classes5.jar). Fields: email?, accountId?, mobile? (all nullable).
+    Source: apktool-9.30.0/smali_classes3/com/cmtelematics/mobilesdk/core/internal/auth/service/model/LoginStep1Request.smali.
+    Fields: email?, accountId?, mobile? (all nullable).
     Email alone is sufficient. No structured response data — just status.
     """
     _cmt_post_no_session(
@@ -283,8 +283,8 @@ def cmt_login_step2(email: str, auth_code: str, cmt_device_id: str) -> dict:
     """
     POST /mobile/v3/login_step2 — complete CMT OTP login.
 
-    Source: com.cmtelematics.mobilesdk.core.internal.auth.service.model.LoginStep2Request
-    (classes5.jar). Fields: email?, accountId?, mobile?, shortUserId?, authCode.
+    Source: apktool-9.30.0/smali_classes3/com/cmtelematics/mobilesdk/core/internal/auth/service/model/LoginStep2Request.smali.
+    Fields: email?, accountId?, mobile?, shortUserId?, authCode.
     Response: LoginStep2Response containing sessionId + UserProfile (accountId, shortUserId).
 
     Returns dict with keys: sessionId, accountId, shortUserId.
@@ -313,8 +313,8 @@ def refresh_cmt_session(creds: dict) -> dict:
     """
     POST /mobile/v3/refresh_session — refresh a CMT session token in-place.
 
-    Source: com.cmtelematics.mobilesdk.core.internal.auth.service.model.SessionIdRefreshRequest
-    (classes5.jar). Single field: authCode (current sessionId).
+    Source: apktool-9.30.0/smali_classes3/com/cmtelematics/mobilesdk/core/internal/auth/service/model/SessionIdRefreshRequest.smali.
+    Single field: authCode (current sessionId).
     Response field authCode = new sessionId.
 
     Updates creds dict in-place, saves to keychain, and returns updated creds.

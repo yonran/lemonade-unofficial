@@ -20,7 +20,7 @@ def _cmt_headers(creds: dict) -> dict:
     """
     Build required CMT request headers.
 
-    Source: com.cmtelematics.sdk.PassThruRequester$CmtRequestBuilder (classes5.jar).
+    Source: apktool-9.30.0/smali_classes3/com/cmtelematics/sdk/PassThruRequester$CmtRequestBuilder.smali.
     Headers: X-Cmt-Api-Key, X-Cmt-Deviceid, X-Cmt-Version, X-Cmt-Locale, X-Cmt-Session-id.
     """
     return {
@@ -98,10 +98,11 @@ def get_aws_tokens(creds: dict) -> dict:
     """
     GET /mobile/v3/get_aws_tokens
 
-    Source: com.cmtelematics.sdk.AppServerAwsTokensTask (classes5.jar),
-    constant pool #29 = "/mobile/v3/get_aws_tokens".
+    Source: apktool-9.30.0/smali_classes3/com/cmtelematics/sdk/AppServerAwsTokensTask.smali;
+    the path string "/mobile/v3/get_aws_tokens" appears in its constant pool.
 
-    Response model: com.cmtelematics.sdk.types.AwsTokens (classes5.jar).
+    Response model: com.cmtelematics.sdk.types.AwsTokens
+    (apktool-9.30.0/smali_classes3/com/cmtelematics/sdk/types/AwsTokens.smali).
     Fields: accessKey→"access_key", secretKey→"secret_key",
             sessionToken→"session_token", expiration, createTs→"create_ts".
     AWS tokens are ephemeral — refreshed per-run, not stored in creds.
