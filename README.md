@@ -83,6 +83,25 @@ platform config directory, for example on macOS:
 ~/Library/Application Support/lemonade-insurance-cli/config.json
 ```
 
+## Export Everything
+
+Run the account, statements, Trips, and CMT diagnostic exports into one output
+directory:
+
+```sh
+lemonade export --output-dir ~/lemonade-data
+```
+
+The command accepts the same Trips month bounds as `lemonade trips`:
+
+```sh
+lemonade export --month 2026-04 --output-dir ~/lemonade-data
+lemonade export --from 2026-01 --to 2026-04 --output-dir ~/lemonade-data
+```
+
+CMT diagnostics are skipped when CMT credentials are not loaded. The Lemonade
+account, statements, and Trips exports still run.
+
 ## Trips
 
 Fetch the Trips screen data (the list of recorded drives with scores and route

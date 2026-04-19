@@ -145,42 +145,51 @@ def cmd_auth_status(_args: argparse.Namespace) -> int:
 # trips
 # ---------------------------------------------------------------------------
 
-def cmd_trips(args: argparse.Namespace) -> int:
-    from lemonade.auth import require_creds
-    from lemonade.api import iter_month_range, sync_trips
-
-    creds = require_creds()
-    output_dir = Path(args.output_dir)
+def _trip_month_args(args: argparse.Namespace) -> tuple[list[tuple[int, int]] | None, int | None, int]:
+    from lemonade.api import iter_month_range
 
     if args.month:
         if args.from_month or args.to_month:
             print("--month cannot be combined with --from/--to", file=sys.stderr)
-            return 1
+            return None, None, 1
         try:
             dt = datetime.strptime(args.month, "%Y-%m")
         except ValueError:
             print(f"Invalid --month format '{args.month}'; expected YYYY-MM", file=sys.stderr)
-            return 1
+            return None, None, 1
         months = [(dt.year, dt.month)]
         stop_after_empty = None
     elif args.from_month or args.to_month:
         if not (args.from_month and args.to_month):
             print("--from and --to must be provided together", file=sys.stderr)
-            return 1
+            return None, None, 1
         try:
             start = datetime.strptime(args.from_month, "%Y-%m")
             end = datetime.strptime(args.to_month, "%Y-%m")
         except ValueError:
             print("Invalid month format; expected YYYY-MM", file=sys.stderr)
-            return 1
+            return None, None, 1
         if (start.year, start.month) > (end.year, end.month):
             print("--from must be earlier than or equal to --to", file=sys.stderr)
-            return 1
+            return None, None, 1
         months = list(iter_month_range(start.year, start.month, end.year, end.month))
         stop_after_empty = None
     else:
         months = None
         stop_after_empty = 12
+
+    return months, stop_after_empty, 0
+
+
+def cmd_trips(args: argparse.Namespace) -> int:
+    from lemonade.auth import require_creds
+    from lemonade.api import sync_trips
+
+    creds = require_creds()
+    output_dir = Path(args.output_dir)
+    months, stop_after_empty, error = _trip_month_args(args)
+    if error:
+        return error
 
     sync_trips(creds, output_dir, months=months, stop_after_empty=stop_after_empty)
     return 0
@@ -232,6 +241,43 @@ def cmd_account(args: argparse.Namespace) -> int:
     creds = require_creds()
     output_dir = Path(args.output_dir)
     sync_account(creds, output_dir)
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# export
+# ---------------------------------------------------------------------------
+
+def cmd_export(args: argparse.Namespace) -> int:
+    from lemonade.auth import require_creds
+    from lemonade.api import sync_account, sync_statements, sync_trips
+    from lemonade.cmt import sync_cmt_trips
+
+    creds = require_creds()
+    output_dir = Path(args.output_dir)
+    months, stop_after_empty, error = _trip_month_args(args)
+    if error:
+        return error
+
+    print("export: account")
+    sync_account(creds, output_dir)
+    print("export: statements")
+    sync_statements(creds, output_dir)
+    print("export: trips")
+    sync_trips(creds, output_dir, months=months, stop_after_empty=stop_after_empty)
+
+    missing_cmt = [key for key in ("cmt_device_id", "cmt_session_id") if not creds.get(key)]
+    if missing_cmt:
+        print(
+            "export: cmt-trips skipped — missing "
+            + ", ".join(missing_cmt)
+            + ". Run `lemonade login` without --skip-cmt to enable CMT diagnostics.",
+            file=sys.stderr,
+        )
+    else:
+        print("export: cmt-trips")
+        sync_cmt_trips(creds, output_dir)
+
     return 0
 
 
@@ -336,6 +382,40 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Output directory (default: ~/lemonade-data)",
     )
     p_acct.set_defaults(func=cmd_account)
+
+    # export
+    p_export = sub.add_parser(
+        "export",
+        help="Download account, statements, Trips, and available CMT diagnostics",
+        description=(
+            "Run the account, statements, trips, and cmt-trips exports into one "
+            "output directory. CMT diagnostics are skipped if CMT credentials "
+            "are not loaded."
+        ),
+    )
+    p_export.add_argument(
+        "--output-dir",
+        default=str(_default_output_dir()),
+        help="Output directory (default: ~/lemonade-data)",
+    )
+    p_export.add_argument(
+        "--month",
+        metavar="YYYY-MM",
+        help="Fetch one Trips month only",
+    )
+    p_export.add_argument(
+        "--from",
+        dest="from_month",
+        metavar="YYYY-MM",
+        help="First Trips month for a bounded export; requires --to",
+    )
+    p_export.add_argument(
+        "--to",
+        dest="to_month",
+        metavar="YYYY-MM",
+        help="Last Trips month for a bounded export; requires --from",
+    )
+    p_export.set_defaults(func=cmd_export)
 
     return parser
 

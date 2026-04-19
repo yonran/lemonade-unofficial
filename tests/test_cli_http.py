@@ -30,6 +30,40 @@ class CliHttpTests(unittest.TestCase):
         self.assertEqual(kwargs["months"], [(2026, 4)])
         self.assertIsNone(kwargs["stop_after_empty"])
 
+    def test_export_runs_all_available_syncs_with_trip_month(self):
+        parser = cli._build_parser()
+        args = parser.parse_args(["export", "--month", "2026-04", "--output-dir", "/tmp/out"])
+        creds = {"lemonade_access_token": "tok", "cmt_device_id": "dev", "cmt_session_id": "cmt"}
+        with mock.patch("lemonade.auth.require_creds", return_value=creds), \
+             mock.patch("lemonade.api.sync_account") as account, \
+             mock.patch("lemonade.api.sync_statements") as statements, \
+             mock.patch("lemonade.api.sync_trips") as trips, \
+             mock.patch("lemonade.cmt.sync_cmt_trips") as cmt, \
+             redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.cmd_export(args), 0)
+
+        account.assert_called_once()
+        statements.assert_called_once()
+        cmt.assert_called_once()
+        _, kwargs = trips.call_args
+        self.assertEqual(kwargs["months"], [(2026, 4)])
+        self.assertIsNone(kwargs["stop_after_empty"])
+
+    def test_export_skips_cmt_when_cmt_credentials_missing(self):
+        parser = cli._build_parser()
+        args = parser.parse_args(["export", "--output-dir", "/tmp/out"])
+        with mock.patch("lemonade.auth.require_creds", return_value={"lemonade_access_token": "tok"}), \
+             mock.patch("lemonade.api.sync_account"), \
+             mock.patch("lemonade.api.sync_statements"), \
+             mock.patch("lemonade.api.sync_trips"), \
+             mock.patch("lemonade.cmt.sync_cmt_trips") as cmt, \
+             redirect_stdout(io.StringIO()), \
+             redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(cli.cmd_export(args), 0)
+
+        cmt.assert_not_called()
+        self.assertIn("cmt-trips skipped", err.getvalue())
+
     def test_http_check_redacts_and_truncates_error_body(self):
         class Resp:
             status_code = 401

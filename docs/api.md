@@ -36,6 +36,24 @@ apktool-9.30.0/apktool.yml:13
 apktool-9.30.0/res/values/strings.xml:1538
 ```
 
+## Export Command
+
+`lemonade export` is the high-level CLI entry point for a full local sync. It
+runs these existing flows into one output directory:
+
+```text
+lemonade account
+lemonade statements
+lemonade trips
+lemonade cmt-trips
+```
+
+The command accepts the same Trips range options as `lemonade trips`
+(`--month`, or `--from` with `--to`). CMT diagnostics require
+`cmt_device_id` and `cmt_session_id`; when those are missing, `export` skips
+only the CMT step and still downloads the Lemonade account, statements, and
+Trips data.
+
 ## Base URLs
 
 | System | URL |
