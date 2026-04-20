@@ -6,7 +6,7 @@ from io import StringIO
 from pathlib import Path
 from unittest import mock
 
-from lemonade import cmt
+from lemonade_unofficial import cmt
 
 
 class CmtTests(unittest.TestCase):

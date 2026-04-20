@@ -34,7 +34,7 @@ def _generate_device_id() -> str:
 # ---------------------------------------------------------------------------
 
 def cmd_login(args: argparse.Namespace) -> int:
-    from lemonade.auth import (
+    from lemonade_unofficial.auth import (
         load_creds,
         save_creds,
         lemonade_presign,
@@ -104,7 +104,7 @@ def _yes_no(value: bool) -> str:
 
 
 def cmd_auth_status(_args: argparse.Namespace) -> int:
-    from lemonade.auth import inspect_credential_status
+    from lemonade_unofficial.auth import inspect_credential_status
 
     status = inspect_credential_status()
     print("Credential storage:")
@@ -146,7 +146,7 @@ def cmd_auth_status(_args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 def _trip_month_args(args: argparse.Namespace) -> tuple[list[tuple[int, int]] | None, int | None, int]:
-    from lemonade.api import iter_month_range
+    from lemonade_unofficial.api import iter_month_range
 
     if args.month:
         if args.from_month or args.to_month:
@@ -182,8 +182,8 @@ def _trip_month_args(args: argparse.Namespace) -> tuple[list[tuple[int, int]] | 
 
 
 def cmd_trips(args: argparse.Namespace) -> int:
-    from lemonade.auth import require_creds
-    from lemonade.api import sync_trips
+    from lemonade_unofficial.auth import require_creds
+    from lemonade_unofficial.api import sync_trips
 
     creds = require_creds()
     output_dir = Path(args.output_dir)
@@ -206,8 +206,8 @@ def cmd_trips(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 def cmd_cmt_trips(args: argparse.Namespace) -> int:
-    from lemonade.auth import require_creds
-    from lemonade.cmt import sync_cmt_trips
+    from lemonade_unofficial.auth import require_creds
+    from lemonade_unofficial.cmt import sync_cmt_trips
 
     creds = require_creds()
     missing = [key for key in ("cmt_device_id", "cmt_session_id") if not creds.get(key)]
@@ -227,8 +227,8 @@ def cmd_cmt_trips(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 def cmd_statements(args: argparse.Namespace) -> int:
-    from lemonade.auth import require_creds
-    from lemonade.api import sync_statements
+    from lemonade_unofficial.auth import require_creds
+    from lemonade_unofficial.api import sync_statements
 
     creds = require_creds()
     output_dir = Path(args.output_dir)
@@ -241,8 +241,8 @@ def cmd_statements(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 def cmd_account(args: argparse.Namespace) -> int:
-    from lemonade.auth import require_creds
-    from lemonade.api import sync_account
+    from lemonade_unofficial.auth import require_creds
+    from lemonade_unofficial.api import sync_account
 
     creds = require_creds()
     output_dir = Path(args.output_dir)
@@ -255,9 +255,9 @@ def cmd_account(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 def cmd_export(args: argparse.Namespace) -> int:
-    from lemonade.auth import require_creds
-    from lemonade.api import sync_account, sync_statements, sync_trips
-    from lemonade.cmt import sync_cmt_trips
+    from lemonade_unofficial.auth import require_creds
+    from lemonade_unofficial.api import sync_account, sync_statements, sync_trips
+    from lemonade_unofficial.cmt import sync_cmt_trips
 
     creds = require_creds()
     output_dir = Path(args.output_dir)

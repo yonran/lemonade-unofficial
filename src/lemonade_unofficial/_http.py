@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import re
-from typing import Optional, Protocol
+from typing import TYPE_CHECKING, Optional, Protocol, cast
+
+if TYPE_CHECKING:
+    from curl_cffi.requests.session import HttpMethod
 
 from curl_cffi import requests
 from curl_cffi.requests.models import Response
@@ -35,7 +38,7 @@ class CurlCffiSession:
         return self._session.post(url, **kwargs)
 
     def execute_request(self, method: str, url: str, **kwargs) -> Response:
-        return self._session.request(method, url, **kwargs)
+        return cast(Response, self._session.request(cast("HttpMethod", method), url, **kwargs))
 
 
 _SESSION: Optional[CurlCffiSession] = None

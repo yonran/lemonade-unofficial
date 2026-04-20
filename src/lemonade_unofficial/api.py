@@ -11,9 +11,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 
-from lemonade._http import session, check
-from lemonade.auth import APP_VERSION_CODE
-from lemonade.storage import write_current_json_with_snapshot, write_json_if_changed
+from lemonade_unofficial._http import session, check
+from lemonade_unofficial.auth import APP_VERSION_CODE
+from lemonade_unofficial.storage import write_current_json_with_snapshot, write_json_if_changed
 
 LEMONADE_MOBILE_BASE = "https://lime.lemonade.com/public/api/v1"
 LEMONADE_MONOLITH_BASE = "https://api.lemonade.com/api/v1"
@@ -156,7 +156,7 @@ def _mobile_file_request(dynamic_request: dict, creds: dict) -> tuple[bytes, str
     return content, getattr(resp, "url", url) or url
 
 
-def _response_header(headers: dict, name: str) -> Optional[str]:
+def _response_header(headers: "Any", name: str) -> Optional[str]:
     for key, value in headers.items():
         if str(key).lower() != name.lower():
             continue

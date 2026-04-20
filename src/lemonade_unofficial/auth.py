@@ -9,7 +9,7 @@ import keyring
 from keyring.errors import KeyringError
 from platformdirs import user_config_dir
 
-from lemonade._http import session, check
+from lemonade_unofficial._http import session, check
 
 SERVICE = "lemonade-insurance-cli"
 ACCOUNT = "credentials"
@@ -189,7 +189,7 @@ def inspect_credential_status() -> dict:
 
 def _lemonade_post(path: str, body: dict, access_token: Optional[str] = None) -> dict:
     """POST to the Lemonade monolith API and return parsed JSON."""
-    from lemonade.api import _lemonade_headers  # avoid circular import at module level
+    from lemonade_unofficial.api import _lemonade_headers  # avoid circular import at module level
     url = f"{LEMONADE_BASE}/{path}"
     resp = session().post(url, json=body, headers=_lemonade_headers(access_token))
     check(resp, f"Lemonade {path}")
@@ -319,7 +319,7 @@ def refresh_cmt_session(creds: dict) -> dict:
 
     Updates creds dict in-place, saves to keychain, and returns updated creds.
     """
-    from lemonade.cmt import _cmt_headers  # avoid circular at module level
+    from lemonade_unofficial.cmt import _cmt_headers  # avoid circular at module level
     url = f"{CMT_BASE}/mobile/v3/refresh_session"
     resp = session().post(
         url,

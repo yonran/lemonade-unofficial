@@ -7,8 +7,8 @@ from unittest import mock
 
 from keyring.errors import KeyringError
 
-from lemonade import _http, cli
-from lemonade import auth
+from lemonade_unofficial import _http, cli
+from lemonade_unofficial import auth
 
 
 class CliHttpTests(unittest.TestCase):
@@ -16,15 +16,15 @@ class CliHttpTests(unittest.TestCase):
         parser = cli._build_parser()
         args = parser.parse_args(["trips", "--from", "2026-01"])
         err = io.StringIO()
-        with mock.patch("lemonade.auth.require_creds", return_value={}), redirect_stderr(err):
+        with mock.patch("lemonade_unofficial.auth.require_creds", return_value={}), redirect_stderr(err):
             self.assertEqual(cli.cmd_trips(args), 1)
         self.assertIn("--from and --to", err.getvalue())
 
     def test_cli_month_calls_single_month_sync(self):
         parser = cli._build_parser()
         args = parser.parse_args(["trips", "--month", "2026-04"])
-        with mock.patch("lemonade.auth.require_creds", return_value={}), \
-             mock.patch("lemonade.api.sync_trips") as sync:
+        with mock.patch("lemonade_unofficial.auth.require_creds", return_value={}), \
+             mock.patch("lemonade_unofficial.api.sync_trips") as sync:
             self.assertEqual(cli.cmd_trips(args), 0)
         _, kwargs = sync.call_args
         self.assertEqual(kwargs["months"], [(2026, 4)])
@@ -34,8 +34,8 @@ class CliHttpTests(unittest.TestCase):
     def test_cli_refresh_trip_routes_flag_reaches_sync(self):
         parser = cli._build_parser()
         args = parser.parse_args(["trips", "--month", "2026-04", "--refresh-trip-routes"])
-        with mock.patch("lemonade.auth.require_creds", return_value={}), \
-             mock.patch("lemonade.api.sync_trips") as sync:
+        with mock.patch("lemonade_unofficial.auth.require_creds", return_value={}), \
+             mock.patch("lemonade_unofficial.api.sync_trips") as sync:
             self.assertEqual(cli.cmd_trips(args), 0)
         _, kwargs = sync.call_args
         self.assertTrue(kwargs["refresh_routes"])
@@ -44,11 +44,11 @@ class CliHttpTests(unittest.TestCase):
         parser = cli._build_parser()
         args = parser.parse_args(["export", "--month", "2026-04", "--output-dir", "/tmp/out"])
         creds = {"lemonade_access_token": "tok", "cmt_device_id": "dev", "cmt_session_id": "cmt"}
-        with mock.patch("lemonade.auth.require_creds", return_value=creds), \
-             mock.patch("lemonade.api.sync_account") as account, \
-             mock.patch("lemonade.api.sync_statements") as statements, \
-             mock.patch("lemonade.api.sync_trips") as trips, \
-             mock.patch("lemonade.cmt.sync_cmt_trips") as cmt, \
+        with mock.patch("lemonade_unofficial.auth.require_creds", return_value=creds), \
+             mock.patch("lemonade_unofficial.api.sync_account") as account, \
+             mock.patch("lemonade_unofficial.api.sync_statements") as statements, \
+             mock.patch("lemonade_unofficial.api.sync_trips") as trips, \
+             mock.patch("lemonade_unofficial.cmt.sync_cmt_trips") as cmt, \
              redirect_stdout(io.StringIO()):
             self.assertEqual(cli.cmd_export(args), 0)
 
@@ -63,11 +63,11 @@ class CliHttpTests(unittest.TestCase):
     def test_export_skips_cmt_when_cmt_credentials_missing(self):
         parser = cli._build_parser()
         args = parser.parse_args(["export", "--output-dir", "/tmp/out"])
-        with mock.patch("lemonade.auth.require_creds", return_value={"lemonade_access_token": "tok"}), \
-             mock.patch("lemonade.api.sync_account"), \
-             mock.patch("lemonade.api.sync_statements"), \
-             mock.patch("lemonade.api.sync_trips"), \
-             mock.patch("lemonade.cmt.sync_cmt_trips") as cmt, \
+        with mock.patch("lemonade_unofficial.auth.require_creds", return_value={"lemonade_access_token": "tok"}), \
+             mock.patch("lemonade_unofficial.api.sync_account"), \
+             mock.patch("lemonade_unofficial.api.sync_statements"), \
+             mock.patch("lemonade_unofficial.api.sync_trips"), \
+             mock.patch("lemonade_unofficial.cmt.sync_cmt_trips") as cmt, \
              redirect_stdout(io.StringIO()), \
              redirect_stderr(io.StringIO()) as err:
             self.assertEqual(cli.cmd_export(args), 0)
@@ -95,11 +95,11 @@ class CliHttpTests(unittest.TestCase):
     def test_login_saves_lemonade_creds_before_cmt_failure(self):
         saved = []
         args = Namespace(email="u@example.com", channel="email", cmt_device_id=None, skip_cmt=False)
-        with mock.patch("lemonade.auth.load_creds", return_value={}), \
-             mock.patch("lemonade.auth.lemonade_presign", return_value="session"), \
-             mock.patch("lemonade.auth.lemonade_sign_in_otp", return_value="token"), \
-             mock.patch("lemonade.auth.cmt_login_step1", side_effect=SystemExit("cmt failed")), \
-             mock.patch("lemonade.auth.save_creds", side_effect=lambda creds: saved.append(dict(creds))), \
+        with mock.patch("lemonade_unofficial.auth.load_creds", return_value={}), \
+             mock.patch("lemonade_unofficial.auth.lemonade_presign", return_value="session"), \
+             mock.patch("lemonade_unofficial.auth.lemonade_sign_in_otp", return_value="token"), \
+             mock.patch("lemonade_unofficial.auth.cmt_login_step1", side_effect=SystemExit("cmt failed")), \
+             mock.patch("lemonade_unofficial.auth.save_creds", side_effect=lambda creds: saved.append(dict(creds))), \
              mock.patch("builtins.input", return_value="123456"), \
              redirect_stdout(io.StringIO()):
             self.assertEqual(cli.cmd_login(args), 0)
@@ -111,11 +111,11 @@ class CliHttpTests(unittest.TestCase):
     def test_login_skip_cmt_saves_only_lemonade_creds(self):
         saved = []
         args = Namespace(email="u@example.com", channel="email", cmt_device_id=None, skip_cmt=True)
-        with mock.patch("lemonade.auth.load_creds", return_value={}), \
-             mock.patch("lemonade.auth.lemonade_presign", return_value="session"), \
-             mock.patch("lemonade.auth.lemonade_sign_in_otp", return_value="token"), \
-             mock.patch("lemonade.auth.cmt_login_step1") as cmt_step1, \
-             mock.patch("lemonade.auth.save_creds", side_effect=lambda creds: saved.append(dict(creds))), \
+        with mock.patch("lemonade_unofficial.auth.load_creds", return_value={}), \
+             mock.patch("lemonade_unofficial.auth.lemonade_presign", return_value="session"), \
+             mock.patch("lemonade_unofficial.auth.lemonade_sign_in_otp", return_value="token"), \
+             mock.patch("lemonade_unofficial.auth.cmt_login_step1") as cmt_step1, \
+             mock.patch("lemonade_unofficial.auth.save_creds", side_effect=lambda creds: saved.append(dict(creds))), \
              mock.patch("builtins.input", return_value="123456"), \
              redirect_stdout(io.StringIO()):
             self.assertEqual(cli.cmd_login(args), 0)
@@ -127,15 +127,15 @@ class CliHttpTests(unittest.TestCase):
     def test_cmt_trips_reports_missing_cmt_session(self):
         parser = cli._build_parser()
         args = parser.parse_args(["cmt-trips", "--output-dir", "/tmp/out"])
-        with mock.patch("lemonade.auth.require_creds", return_value={"cmt_device_id": "dev"}):
+        with mock.patch("lemonade_unofficial.auth.require_creds", return_value={"cmt_device_id": "dev"}):
             with self.assertRaises(SystemExit) as ctx:
                 cli.cmd_cmt_trips(args)
         self.assertIn("Missing CMT credentials: cmt_session_id", str(ctx.exception))
 
     def test_save_creds_preserves_unspecified_secret_keys(self):
         saved = []
-        with mock.patch("lemonade.auth.load_config", return_value={"lemonade_email": "u@example.com"}), \
-             mock.patch("lemonade.auth.save_config", side_effect=saved.append), \
+        with mock.patch("lemonade_unofficial.auth.load_config", return_value={"lemonade_email": "u@example.com"}), \
+             mock.patch("lemonade_unofficial.auth.save_config", side_effect=saved.append), \
              mock.patch("keyring.get_password", return_value='{"lemonade_access_token": "tok"}'), \
              mock.patch("keyring.set_password") as set_password:
             auth.save_creds({"cmt_session_id": "cmt", "cmt_processing_sequence": 1})
@@ -164,7 +164,7 @@ class CliHttpTests(unittest.TestCase):
             "missing_cmt_trips_keys": [],
         }
         out = io.StringIO()
-        with mock.patch("lemonade.auth.inspect_credential_status", return_value=status), \
+        with mock.patch("lemonade_unofficial.auth.inspect_credential_status", return_value=status), \
              redirect_stdout(out):
             self.assertEqual(cli.cmd_auth_status(Namespace()), 0)
         text = out.getvalue()
@@ -190,7 +190,7 @@ class CliHttpTests(unittest.TestCase):
             "missing_cmt_trips_keys": ["cmt_device_id", "cmt_session_id"],
         }
         out = io.StringIO()
-        with mock.patch("lemonade.auth.inspect_credential_status", return_value=status), \
+        with mock.patch("lemonade_unofficial.auth.inspect_credential_status", return_value=status), \
              redirect_stdout(out):
             self.assertEqual(cli.cmd_auth_status(Namespace()), 1)
         self.assertIn("keychain error: KeyringError", out.getvalue())

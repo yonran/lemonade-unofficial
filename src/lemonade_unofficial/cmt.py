@@ -8,9 +8,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from lemonade._http import session, check
-from lemonade.auth import CMT_API_KEY, CMT_BASE, APP_VERSION, SDK_VERSION, refresh_cmt_session, save_creds
-from lemonade.storage import write_current_json_with_snapshot, write_json_if_changed
+from lemonade_unofficial._http import session, check
+from lemonade_unofficial.auth import CMT_API_KEY, CMT_BASE, APP_VERSION, SDK_VERSION, refresh_cmt_session, save_creds
+from lemonade_unofficial.storage import write_current_json_with_snapshot, write_json_if_changed
 
 
 # ---------------------------------------------------------------------------

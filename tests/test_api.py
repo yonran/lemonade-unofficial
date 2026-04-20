@@ -6,7 +6,7 @@ from io import StringIO
 from pathlib import Path
 from unittest import mock
 
-from lemonade import api
+from lemonade_unofficial import api
 
 
 class ApiTests(unittest.TestCase):

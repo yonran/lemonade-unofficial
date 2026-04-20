@@ -1,4 +1,4 @@
-# lemonade-insurance-cli
+# lemonade-unofficial
 
 Unofficial desktop export CLI for [Lemonade Insurance](https://www.lemonade.com/)
 account data, reverse-engineered from Android app API behavior.
@@ -31,18 +31,18 @@ data and keep output directories out of source control.
 Run without installing:
 
 ```sh
-uvx --from git+https://github.com/yonran/lemonade-insurance-cli lemonade --help
+uvx --from git+https://github.com/yonran/lemonade-unofficial lemonade-unofficial --help
 ```
 
-Or install permanently to get `lemonade` on your PATH:
+Or install permanently to get `lemonade-unofficial` on your PATH:
 
 ```sh
-uv tool install git+https://github.com/yonran/lemonade-insurance-cli
-lemonade --help
+uv tool install git+https://github.com/yonran/lemonade-unofficial
+lemonade-unofficial --help
 ```
 
-The examples below use `lemonade` for brevity; substitute
-`uvx --from git+https://github.com/yonran/lemonade-insurance-cli lemonade`
+The examples below use `lemonade-unofficial` for brevity; substitute
+`uvx --from git+https://github.com/yonran/lemonade-unofficial lemonade-unofficial`
 if you prefer not to install.
 
 For development (editable install after cloning):
@@ -56,7 +56,7 @@ uv tool install -e .
 Lemonade login uses the same OTP (one-time password) flow as the Android app:
 
 ```sh
-lemonade login --email you@example.com
+lemonade-unofficial login --email you@example.com
 ```
 
 By default the command also attempts CMT login using credentials derived from
@@ -67,13 +67,13 @@ comes from the Lemonade mobile API, not from CMT.
 To skip CMT login and store only the Lemonade token:
 
 ```sh
-lemonade login --email you@example.com --skip-cmt
+lemonade-unofficial login --email you@example.com --skip-cmt
 ```
 
 Check whether stored credentials are readable:
 
 ```sh
-lemonade auth-status
+lemonade-unofficial auth-status
 ```
 
 Secrets are stored in the OS keychain. Non-secret preferences are stored in the
@@ -92,7 +92,7 @@ directory:
 lemonade export --output-dir ~/lemonade-data
 ```
 
-The command accepts the same Trips month bounds as `lemonade trips`:
+The command accepts the same Trips month bounds as `lemonade-unofficial trips`:
 
 ```sh
 lemonade export --month 2026-04 --output-dir ~/lemonade-data
@@ -109,19 +109,19 @@ Fetch the Trips screen data (the list of recorded drives with scores and route
 geometry) from the Lemonade mobile API:
 
 ```sh
-lemonade trips --output-dir ~/lemonade-data
+lemonade-unofficial trips --output-dir ~/lemonade-data
 ```
 
 Fetch a single month:
 
 ```sh
-lemonade trips --month 2026-04 --output-dir ~/lemonade-data
+lemonade-unofficial trips --month 2026-04 --output-dir ~/lemonade-data
 ```
 
 Fetch an inclusive range:
 
 ```sh
-lemonade trips --from 2026-01 --to 2026-04 --output-dir ~/lemonade-data
+lemonade-unofficial trips --from 2026-01 --to 2026-04 --output-dir ~/lemonade-data
 ```
 
 Outputs:
@@ -151,7 +151,7 @@ data files available via the CMT S3 prefix. It does not contain the Lemonade
 trip cards or route maps shown in the app UI.
 
 ```sh
-lemonade cmt-trips --output-dir ~/lemonade-data
+lemonade-unofficial cmt-trips --output-dir ~/lemonade-data
 ```
 
 Outputs:
@@ -172,12 +172,12 @@ endpoint responses.
 ## Billing And Account Data
 
 ```sh
-lemonade statements --output-dir ~/lemonade-data
-lemonade account --output-dir ~/lemonade-data
+lemonade-unofficial statements --output-dir ~/lemonade-data
+lemonade-unofficial account --output-dir ~/lemonade-data
 ```
 
 These use Lemonade mobile API headers and write raw JSON files under
-`statements/` and `account/`. `lemonade statements` follows the app's account
+`statements/` and `account/`. `lemonade-unofficial statements` follows the app's account
 flow: it fetches the account screen, extracts the server-supplied Payments
 History request, downloads `payment_history.json`, and saves each available
 receipt PDF under `statements/receipts/`. Receipt downloads follow the app's
