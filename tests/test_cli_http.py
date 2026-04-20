@@ -29,6 +29,16 @@ class CliHttpTests(unittest.TestCase):
         _, kwargs = sync.call_args
         self.assertEqual(kwargs["months"], [(2026, 4)])
         self.assertIsNone(kwargs["stop_after_empty"])
+        self.assertFalse(kwargs["refresh_routes"])
+
+    def test_cli_refresh_trip_routes_flag_reaches_sync(self):
+        parser = cli._build_parser()
+        args = parser.parse_args(["trips", "--month", "2026-04", "--refresh-trip-routes"])
+        with mock.patch("lemonade.auth.require_creds", return_value={}), \
+             mock.patch("lemonade.api.sync_trips") as sync:
+            self.assertEqual(cli.cmd_trips(args), 0)
+        _, kwargs = sync.call_args
+        self.assertTrue(kwargs["refresh_routes"])
 
     def test_export_runs_all_available_syncs_with_trip_month(self):
         parser = cli._build_parser()
@@ -48,6 +58,7 @@ class CliHttpTests(unittest.TestCase):
         _, kwargs = trips.call_args
         self.assertEqual(kwargs["months"], [(2026, 4)])
         self.assertIsNone(kwargs["stop_after_empty"])
+        self.assertFalse(kwargs["refresh_routes"])
 
     def test_export_skips_cmt_when_cmt_credentials_missing(self):
         parser = cli._build_parser()

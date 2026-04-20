@@ -97,6 +97,7 @@ The command accepts the same Trips month bounds as `lemonade trips`:
 ```sh
 lemonade export --month 2026-04 --output-dir ~/lemonade-data
 lemonade export --from 2026-01 --to 2026-04 --output-dir ~/lemonade-data
+lemonade export --refresh-trip-routes --output-dir ~/lemonade-data
 ```
 
 CMT diagnostics are skipped when CMT credentials are not loaded. The Lemonade
@@ -138,9 +139,9 @@ tripRouteRequest.path + trip.id
 ```
 
 Lemonade does not return `ETag` or `Last-Modified` validators for the trips or
-trip-route endpoints. The CLI still avoids local churn: unchanged month/route
-JSON is not rewritten. Route endpoints are still checked on each run so the
-output remains a fresh fetch rather than a cache-only replay.
+trip-route endpoints. For fast incremental exports, the CLI fetches month JSON
+to discover new trips, then downloads only missing route files. Existing route
+files are treated as archived unless you pass `--refresh-trip-routes`.
 
 ## CMT Diagnostics
 

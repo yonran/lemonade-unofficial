@@ -191,7 +191,13 @@ def cmd_trips(args: argparse.Namespace) -> int:
     if error:
         return error
 
-    sync_trips(creds, output_dir, months=months, stop_after_empty=stop_after_empty)
+    sync_trips(
+        creds,
+        output_dir,
+        months=months,
+        stop_after_empty=stop_after_empty,
+        refresh_routes=args.refresh_trip_routes,
+    )
     return 0
 
 
@@ -264,7 +270,13 @@ def cmd_export(args: argparse.Namespace) -> int:
     print("export: statements")
     sync_statements(creds, output_dir)
     print("export: trips")
-    sync_trips(creds, output_dir, months=months, stop_after_empty=stop_after_empty)
+    sync_trips(
+        creds,
+        output_dir,
+        months=months,
+        stop_after_empty=stop_after_empty,
+        refresh_routes=args.refresh_trip_routes,
+    )
 
     missing_cmt = [key for key in ("cmt_device_id", "cmt_session_id") if not creds.get(key)]
     if missing_cmt:
@@ -351,6 +363,11 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="YYYY-MM",
         help="Last month for a bounded export; requires --from",
     )
+    p_trips.add_argument(
+        "--refresh-trip-routes",
+        action="store_true",
+        help="Re-fetch route JSON even when <output>/trip-routes/<trip_id>.json already exists",
+    )
     p_trips.set_defaults(func=cmd_trips)
 
     # cmt-trips
@@ -414,6 +431,11 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="to_month",
         metavar="YYYY-MM",
         help="Last Trips month for a bounded export; requires --from",
+    )
+    p_export.add_argument(
+        "--refresh-trip-routes",
+        action="store_true",
+        help="Re-fetch route JSON even when <output>/trip-routes/<trip_id>.json already exists",
     )
     p_export.set_defaults(func=cmd_export)
 

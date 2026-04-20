@@ -461,22 +461,30 @@ def fetch_trip_route(trip_route_request: dict, trip_id: str, creds: dict) -> dic
     return _mobile_request(method, route_path, None, request_body, creds, service_params)
 
 
-def _write_trips_month(trips_dir: Path, year: int, month: int, data: dict) -> int:
+def _write_trips_month(trips_dir: Path, year: int, month: int, data: dict) -> tuple[int, bool]:
     out = trips_dir / f"{_month_label(year, month)}.json"
     changed = write_json_if_changed(out, data)
     trip_count = count_trips(data)
     action = "wrote" if changed else "unchanged"
     print(f"trips: {action} {out} ({trip_count} trips)")
-    return trip_count
+    return trip_count, changed
 
 
 def _safe_trip_filename(trip_id: str) -> str:
     return "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in trip_id)
 
 
-def fetch_and_write_trip_routes(data: dict, routes_dir: Path, creds: dict) -> tuple:
+def fetch_and_write_trip_routes(
+    data: dict,
+    routes_dir: Path,
+    creds: dict,
+    refresh_existing: bool = False,
+) -> tuple:
     """
     Fetch and write route JSON for every trip in a CarTripsDto response.
+
+    By default, existing route files are treated as already archived. Pass
+    refresh_existing=True to re-fetch and compare existing route payloads.
 
     Returns (written, failed, skipped).
     """
@@ -492,6 +500,9 @@ def fetch_and_write_trip_routes(data: dict, routes_dir: Path, creds: dict) -> tu
     written = failed = skipped = 0
     for trip_id in trip_ids:
         out = routes_dir / f"{_safe_trip_filename(trip_id)}.json"
+        if out.exists() and not refresh_existing:
+            skipped += 1
+            continue
         try:
             route = fetch_trip_route(trip_route_request, trip_id, creds)
         except SystemExit as exc:
@@ -738,14 +749,15 @@ def sync_trips(
     output_dir: Path,
     months: Optional[Iterable[tuple]] = None,
     stop_after_empty: Optional[int] = 12,
+    refresh_routes: bool = False,
 ) -> None:
     """
     Download CarTripsDto month files to <output_dir>/trips/<yyyy-mm>.json and
     TripRouteDto files to <output_dir>/trip-routes/<trip_id>.json.
 
-    Month and route files are only rewritten when content changes. Route
-    endpoints are still fetched for every visible trip so the CLI does not
-    assume route geometry is unchanged just because the month response matched.
+    Month files are fetched so new trips can be discovered. Route files are
+    fetched only when missing by default; pass refresh_routes=True to re-fetch
+    and compare existing route files.
 
     Source: apktool-9.30.0/smali_classes3/com/lemoandeinc/model/cartrips/CarTripsDto.smali.
     Sections → trips with id, details, stops, trailingDetail per trip.
@@ -781,11 +793,12 @@ def sync_trips(
 
     for year, month in month_source:
         data = fetch_trips_for_month(car_trips, year, month, creds)
-        trip_count = _write_trips_month(trips_dir, year, month, data)
+        trip_count, _month_changed = _write_trips_month(trips_dir, year, month, data)
         routes_written, routes_failed, routes_skipped = fetch_and_write_trip_routes(
             data,
             routes_dir,
             creds,
+            refresh_existing=refresh_routes,
         )
         months_fetched += 1
         total_trips += trip_count

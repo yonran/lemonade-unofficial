@@ -49,10 +49,10 @@ lemonade cmt-trips
 ```
 
 The command accepts the same Trips range options as `lemonade trips`
-(`--month`, or `--from` with `--to`). CMT diagnostics require
-`cmt_device_id` and `cmt_session_id`; when those are missing, `export` skips
-only the CMT step and still downloads the Lemonade account, statements, and
-Trips data.
+(`--month`, or `--from` with `--to`) and the same route-refresh option
+(`--refresh-trip-routes`). CMT diagnostics require `cmt_device_id` and
+`cmt_session_id`; when those are missing, `export` skips only the CMT step and
+still downloads the Lemonade account, statements, and Trips data.
 
 ## Base URLs
 
@@ -330,10 +330,11 @@ Output:
 <output>/trip-routes/<trip_id>.json
 ```
 
-Route files are also written only when their JSON changes. If a month response
-is unchanged, the CLI still checks each route endpoint rather than assuming
-route geometry stayed the same. This avoids local file churn while preserving
-fresh-fetch behavior.
+For fast incremental exports, existing route files are treated as archived and
+are not fetched again. The CLI still fetches month JSON so new trips can be
+discovered. Pass `--refresh-trip-routes` to re-fetch existing routes and compare
+their JSON before rewriting. This opt-in refresh is the slower verification path
+because Lemonade does not expose route validators.
 
 Disassembly evidence:
 
